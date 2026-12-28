@@ -21,11 +21,23 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+import numpy as np
+
 logger = logging.getLogger(__name__)
 
 LABELS_GROUP = 'labels'
 
 _HEX_COLOUR = re.compile(r'^#?([0-9a-fA-F]{6})$')
+
+# What writers put in ``window`` when nobody chose one: the dtype's range
+# (0-255 whatever the dtype, from bioio-ome-zarr), or 0-1 for floats.
+_UNCHOSEN_WINDOWS = frozenset(
+    {(0.0, 1.0)}
+    | {
+        (float(np.iinfo(t).min), float(np.iinfo(t).max))
+        for t in ('i1', 'i2', 'i4', 'i8', 'u1', 'u2', 'u4', 'u8')
+    }
+)
 
 
 def ngff_attrs(attrs: Mapping[str, Any] | None) -> Mapping[str, Any]:
@@ -57,9 +69,9 @@ def channel_display(
         One dict per listed channel, holding only what the store states:
         ``colormap`` (``'#rrggbb'``), ``contrast_limits`` (``(start, end)``)
         and ``visible``.  Empty when there is no ``omero`` block.  When
-        every channel has the same colour (writers fill in white when they
-        are told nothing), colours are left out, so the reader's default
-        colour cycle applies.
+        several channels are all white (what writers fill in when they are
+        told nothing), colours are left out, so the reader's default colour
+        cycle applies.
 
     """
     omero = ngff_attrs(attrs).get('omero')
@@ -68,10 +80,11 @@ def channel_display(
         return ()
 
     display = [_one_channel(ch) for ch in channels]
-    colours = {d.get('colormap') for d in display}
-    if len(display) > 1 and len(colours) == 1:
+    if len(display) > 1 and all(
+        d.get('colormap') == '#ffffff' for d in display
+    ):
         for d in display:
-            d.pop('colormap', None)
+            del d['colormap']
     return tuple(display)
 
 
@@ -96,28 +109,25 @@ def _one_channel(channel: Any) -> dict[str, Any]:
 
 
 def _window_limits(window: Any) -> tuple[float, float] | None:
-    """``(start, end)`` of an OMERO window, if it narrows the range.
+    """``(start, end)`` of an OMERO window, if someone chose it.
 
-    A window whose start and end span its whole ``min``-``max`` chose
-    nothing (writers fill it in with the dtype range, or bioio-ome-zarr's
-    0-255 default), so it gives None and napari picks contrast limits from
+    NGFF requires a window, so writers with nothing to say fill in the
+    dtype's range.  That gives None, and napari picks contrast limits from
     the data.
     """
     if not isinstance(window, Mapping):
         return None
     try:
-        start, end = float(window['start']), float(window['end'])
+        limits = float(window['start']), float(window['end'])
     except (KeyError, TypeError, ValueError):
         return None
-    if not start < end:
+    if not limits[0] < limits[1]:
         return None
-    try:
-        low, high = float(window['min']), float(window['max'])
-    except (KeyError, TypeError, ValueError):
-        return start, end
-    if start <= low and end >= high:
-        return None
-    return start, end
+    unchosen = limits in _UNCHOSEN_WINDOWS and limits == (
+        window.get('min'),
+        window.get('max'),
+    )
+    return None if unchosen else limits
 
 
 def channel_layer_types(attrs: Mapping[str, Any] | None) -> tuple[str, ...]:
@@ -142,12 +152,12 @@ def channel_layer_types(attrs: Mapping[str, Any] | None) -> tuple[str, ...]:
 class LabelImage:
     """One image-label from a store's ``labels/`` group.
 
-    ``levels`` are the arrays as the store holds them (``zarr.Array``),
-    level 0 first, so nothing is read until napari asks for a slice.
+    ``levels`` are views of the store's arrays, level 0 first, so nothing
+    is read until napari asks for a slice.
     """
 
     name: str
-    levels: list[Any]
+    levels: list[LazyView]
     axis_labels: tuple[str, ...]
     scale: tuple[float, ...]
     units: tuple[str | None, ...]
@@ -156,13 +166,16 @@ class LabelImage:
     )
 
 
-def read_labels(store: Any) -> list[LabelImage]:
+def read_labels(root: Any, image_dims: Sequence[str]) -> list[LabelImage]:
     """Open every image-label listed in the store's ``labels/`` group.
 
     Parameters
     ----------
-    store : str, Path or zarr store
-        The image's root: a local path, an fsspec URL, or a store.
+    root : zarr.Group
+        The image's root group.
+    image_dims : sequence of str
+        The squeezed dims of the image.  A label's size-1 axes that are not
+        among them are dropped too, so that both line up in napari.
 
     Returns
     -------
@@ -172,13 +185,12 @@ def read_labels(store: Any) -> list[LabelImage]:
         logged and skipped.
 
     """
-    import zarr
-
     try:
-        group = zarr.open_group(store, path=LABELS_GROUP, mode='r')
-    except (FileNotFoundError, ValueError) as e:
-        # zarr's GroupNotFoundError and NodeTypeValidationError are both.
-        logger.debug('No labels group in %s: %s', store, e)
+        group = root[LABELS_GROUP]
+    except KeyError:
+        return []
+    except Exception as e:  # noqa: BLE001 - e.g. a bucket that answers 403
+        logger.warning('Could not look for labels: %s', e)
         return []
 
     names = ngff_attrs(group.attrs.asdict()).get('labels')
@@ -188,13 +200,15 @@ def read_labels(store: Any) -> list[LabelImage]:
     found: list[LabelImage] = []
     for name in names:
         try:
-            found.append(_read_label(group, str(name)))
+            found.append(_read_label(group, str(name), image_dims))
         except Exception as e:  # noqa: BLE001 - skip one bad label, keep others
             logger.warning('Skipping label %r: %s', name, e)
     return found
 
 
-def _read_label(labels: Any, name: str) -> LabelImage:
+def _read_label(
+    labels: Any, name: str, image_dims: Sequence[str]
+) -> LabelImage:
     node = labels[name]
     meta = ngff_attrs(node.attrs.asdict())
     multiscale = meta['multiscales'][0]
@@ -202,33 +216,34 @@ def _read_label(labels: Any, name: str) -> LabelImage:
     datasets = multiscale['datasets']
 
     levels = [node[d['path']] for d in datasets]
-    scale = _level_scale(datasets[0], len(axes))
-    axis_labels = tuple(_axis_name(ax).upper() for ax in axes)
-    units = tuple(
+    names = [_axis_name(ax).upper() for ax in axes]
+    units = [
         ax.get('unit') if isinstance(ax, Mapping) else None for ax in axes
-    )
-
-    # napari draws Labels without a channel axis; drop a size-1 c axis.
-    keep = [
-        i
-        for i, ax in enumerate(axes)
-        if not (_axis_name(ax).lower() == 'c' and levels[0].shape[i] == 1)
     ]
-    if len(keep) != len(axes):
-        index = tuple(
-            slice(None) if i in keep else 0 for i in range(len(axes))
+    # The multiscale's own transform applies on top of each dataset's.
+    scale = [
+        a * b
+        for a, b in zip(
+            _scale_of(datasets[0], len(axes)),
+            _scale_of(multiscale, len(axes)),
+            strict=True,
         )
-        levels = [LazyView(level, index) for level in levels]
-        axis_labels = tuple(axis_labels[i] for i in keep)
-        scale = tuple(scale[i] for i in keep)
-        units = tuple(units[i] for i in keep)
+    ]
+    # napari draws Labels without a channel axis.
+    index = tuple(
+        0
+        if size == 1 and (name == 'C' or name not in image_dims)
+        else slice(None)
+        for name, size in zip(names, levels[0].shape, strict=True)
+    )
+    keep = [i for i, ix in enumerate(index) if ix != 0]
 
     return LabelImage(
         name=name,
-        levels=levels,
-        axis_labels=axis_labels,
-        scale=scale,
-        units=units,
+        levels=[LazyView(level, index) for level in levels],
+        axis_labels=tuple(names[i] for i in keep),
+        scale=tuple(scale[i] for i in keep),
+        units=tuple(units[i] for i in keep),
         colors=_label_colors(meta.get('image-label')),
     )
 
@@ -237,8 +252,8 @@ def _axis_name(axis: Any) -> str:
     return str(axis['name'] if isinstance(axis, Mapping) else axis)
 
 
-def _level_scale(dataset: Mapping[str, Any], ndim: int) -> tuple[float, ...]:
-    for transform in dataset.get('coordinateTransformations', []):
+def _scale_of(node: Mapping[str, Any], ndim: int) -> tuple[float, ...]:
+    for transform in node.get('coordinateTransformations') or []:
         if transform.get('type') == 'scale':
             return tuple(float(s) for s in transform['scale'])
     return (1.0,) * ndim
@@ -296,6 +311,12 @@ class LazyView:
         self.ndim = len(self.shape)
 
     @property
+    def chunks(self) -> tuple[int, ...] | None:
+        """The array's chunks along the kept axes, if it has any."""
+        chunks = getattr(self._array, 'chunks', None)
+        return chunks and tuple(chunks[i] for i in self._kept)
+
+    @property
     def size(self) -> int:
         """Number of elements, without reading them."""
         n = 1
@@ -336,8 +357,6 @@ class LazyView:
         return self._array[tuple(full)]
 
     def __array__(self, dtype: Any = None, copy: Any = None) -> Any:
-        import numpy as np
-
         return np.asarray(self[...], dtype=dtype)
 
     def __len__(self) -> int:
@@ -363,13 +382,17 @@ def take_channel(array: Any, axis: int, i: int) -> Any:
     return array[tuple(index)]
 
 
-def level_views(store: Any, dims: Sequence[str]) -> list[LazyView] | None:
-    """The store's resolution levels as views with exactly *dims*.
+def level_views(
+    root: Any, multiscale: Mapping[str, Any], dims: Sequence[str]
+) -> list[LazyView] | None:
+    """An image's resolution levels as views with exactly *dims*.
 
     Parameters
     ----------
-    store : str, Path or zarr store
-        The image's root.
+    root : zarr.Group
+        The image's root group.
+    multiscale : Mapping
+        The image's entry in ``multiscales``.
     dims : sequence of str
         The dims the layer data must have, in order (``nImage``'s
         squeezed reference dims, e.g. ``('C', 'Z', 'Y', 'X')``).
@@ -378,23 +401,14 @@ def level_views(store: Any, dims: Sequence[str]) -> list[LazyView] | None:
     -------
     list of LazyView or None
         One view per dataset, level 0 first.  None when the store cannot
-        give *dims* by dropping size-1 axes alone (a transposed store, an
-        axis *dims* names that the store lacks, more than one multiscale):
-        the caller then keeps its own (dask) path.
+        give *dims* by dropping size-1 axes alone (a transposed store, or
+        one that does not name its axes): the caller then keeps its own
+        (dask) path.
 
     """
-    import zarr
-
     try:
-        root = zarr.open_group(store, mode='r')
-    except (FileNotFoundError, ValueError):
-        return None
-    multiscales = ngff_attrs(root.attrs.asdict()).get('multiscales')
-    if not isinstance(multiscales, list) or len(multiscales) != 1:
-        return None
-    try:
-        names = [_axis_name(ax).upper() for ax in multiscales[0]['axes']]
-        paths = [d['path'] for d in multiscales[0]['datasets']]
+        names = [_axis_name(ax).upper() for ax in multiscale['axes']]
+        paths = [d['path'] for d in multiscale['datasets']]
     except (KeyError, TypeError):
         return None
     if [n for n in names if n in dims] != list(dims):

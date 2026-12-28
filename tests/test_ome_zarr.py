@@ -150,7 +150,7 @@ class TestChannelDisplay:
             {'omero': {'channels': 'nonsense'}},
             {'omero': {'channels': [{'color': 'not-a-colour'}]}},
             {'omero': {'channels': [{'window': {'start': 5, 'end': 5}}]}},
-            # A window over its whole range chose nothing.
+            # A window over the dtype's whole range chose nothing.
             {
                 'omero': {
                     'channels': [
@@ -171,6 +171,22 @@ class TestChannelDisplay:
         from ndevio.utils._ome_zarr import channel_display
 
         assert all(d == {} for d in channel_display(attrs))
+
+    def test_a_window_as_wide_as_the_data_was_chosen(self):
+        from ndevio.utils._ome_zarr import channel_display
+
+        window = {'min': 12.5, 'max': 80.0, 'start': 12.5, 'end': 80.0}
+        attrs = {'omero': {'channels': [{'window': window}]}}
+        assert channel_display(attrs) == ({'contrast_limits': (12.5, 80.0)},)
+
+    @pytest.mark.parametrize(
+        ('colour', 'kept'), [('FFFFFF', False), ('ff0000', True)]
+    )
+    def test_only_white_on_every_channel_counts_as_unset(self, colour, kept):
+        from ndevio.utils._ome_zarr import channel_display
+
+        attrs = {'omero': {'channels': [{'color': colour}] * 2}}
+        assert all('colormap' in d for d in channel_display(attrs)) is kept
 
 
 class TestLazyView:
@@ -222,31 +238,34 @@ class TestLevelViews:
 
         path = tmp_path / 'a.ome.zarr'
         data = _write_image(path)
-        views = level_views(str(path), ('C', 'Z', 'Y', 'X'))
+        root = zarr.open_group(str(path), mode='r')
+        views = level_views(
+            root,
+            root.attrs['ome']['multiscales'][0],
+            ('C', 'Z', 'Y', 'X'),
+        )
         assert [v.shape for v in views] == [(2, 4, 32, 32), (2, 4, 16, 16)]
         np.testing.assert_array_equal(np.asarray(views[0]), data)
 
     def test_a_transposed_store_gives_none(self, tmp_path):
         from ndevio.utils._ome_zarr import level_views
 
-        path = tmp_path / 't.zarr'
-        root = zarr.open_group(str(path), mode='w')
+        root = zarr.open_group(str(tmp_path / 't.zarr'), mode='w')
         root.create_array('0', data=np.zeros((8, 4, 2), dtype=np.uint8))
-        root.attrs['ome'] = {
-            'version': '0.5',
-            'multiscales': [
-                {
-                    'axes': [{'name': n} for n in ('x', 'y', 'c')],
-                    'datasets': [{'path': '0'}],
-                }
-            ],
+        multiscale = {
+            'axes': [{'name': n} for n in ('x', 'y', 'c')],
+            'datasets': [{'path': '0'}],
         }
-        assert level_views(str(path), ('C', 'Y', 'X')) is None
+        assert level_views(root, multiscale, ('C', 'Y', 'X')) is None
 
-    def test_not_a_store_gives_none(self, tmp_path):
+    def test_a_store_with_no_axes_gives_none(self, tmp_path):
+        """NGFF 0.1 and 0.2: bioio guesses the dims from the shape."""
         from ndevio.utils._ome_zarr import level_views
 
-        assert level_views(str(tmp_path / 'missing.zarr'), ('Y', 'X')) is None
+        root = zarr.open_group(str(tmp_path / 'old.zarr'), mode='w')
+        root.create_array('0', data=np.zeros((4, 4), dtype=np.uint8))
+        multiscale = {'datasets': [{'path': '0'}]}
+        assert level_views(root, multiscale, ('Y', 'X')) is None
 
 
 # --- through nImage ---------------------------------------------------------
@@ -390,6 +409,43 @@ class TestReadLabels:
             if kind == 'labels'
         ]
         assert [n.split(' :: ')[0] for n in names] == ['nuclei', 'cells']
+
+    def test_scale_includes_the_multiscale_level_transform(self, store):
+        """bioio applies it to the image, so labels must match."""
+        from ndevio import nImage
+
+        _write_label(store, 'nuclei')
+        for path in ('', 'labels/nuclei'):
+            group = zarr.open_group(str(store), path=path, mode='r+')
+            ome = dict(group.attrs['ome'])
+            multiscale = ome['multiscales'][0]
+            multiscale['coordinateTransformations'] = [
+                {'type': 'scale', 'scale': [3.0] * len(multiscale['axes'])}
+            ]
+            group.attrs['ome'] = ome
+        scales = [
+            kw['scale'] for _, kw, _ in nImage(store).get_layer_data_tuples()
+        ]
+        assert scales == [(6.0, 1.5, 1.5)] * 3
+
+    def test_size_1_axes_are_dropped_as_the_image_drops_them(self, tmp_path):
+        from ndevio import nImage
+
+        path = tmp_path / 'tczyx.ome.zarr'
+        writers.OMEZarrWriter(
+            str(path), level_shapes=(1, 2, 4, 16, 16), dtype='uint16'
+        ).write_full_volume(np.ones((1, 2, 4, 16, 16), 'uint16'))
+        root = zarr.open_group(str(path), mode='r+')
+        root.require_group('labels').attrs['ome'] = {'labels': ['cells']}
+        writers.OMEZarrWriter(
+            str(path / 'labels' / 'cells'),
+            level_shapes=(1, 1, 4, 16, 16),
+            dtype='uint32',
+        ).write_full_volume(np.ones((1, 1, 4, 16, 16), 'uint32'))
+        data, kwargs, kind = nImage(path).get_layer_data_tuples()[-1]
+        assert kind == 'labels'
+        assert kwargs['axis_labels'] == ('Z', 'Y', 'X')
+        assert data.shape == (4, 16, 16)
 
     def test_include_labels_false_skips_them(self, store):
         from ndevio import nImage

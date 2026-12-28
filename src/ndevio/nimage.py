@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
 from bioio import BioImage
 
 from .bioio_plugins._manager import raise_unsupported_with_suggestions
@@ -166,8 +167,11 @@ class nImage(BioImage):
         self._layer_data = None
         self._layer_metadata = None
 
-    def _fits_in_memory(self) -> bool:
-        """Return True if the uncompressed image fits comfortably in RAM."""
+    def _fits_in_memory(self, nbytes: int | None = None) -> bool:
+        """Return True if *nbytes* fits comfortably in RAM.
+
+        The default is the uncompressed size of the image.
+        """
         if self.path is None:
             return True
 
@@ -178,7 +182,9 @@ class nImage(BioImage):
         max_bytes = float(get_ndevio_settings().reader.max_in_mem_gb) * 1e9
         available = int(virtual_memory().available)
         # xr.DataArray.nbytes = shape × dtype.itemsize — no IO, dask-safe
-        uncompressed = self.xarray_dask_data.nbytes
+        uncompressed = (
+            self.xarray_dask_data.nbytes if nbytes is None else nbytes
+        )
         return uncompressed <= max_bytes and uncompressed < 0.3 * available
 
     @property
@@ -289,27 +295,25 @@ class nImage(BioImage):
         return type(self.reader).__module__.startswith('bioio_ome_zarr')
 
     def _zarr_level_views(self, dims: tuple[str, ...]) -> list | None:
-        """An OME-Zarr store's own arrays, one per level, with no dask.
+        """An OME-Zarr image's own arrays, one per level, with no dask.
 
         napari reads ``zarr.Array`` slices directly, so a dask graph over
-        each level adds a scheduler and nothing else.  Used for single-scene
-        OME-Zarr stores whose axes give *dims* by dropping size-1 axes;
-        anything else (several scenes, a transposed store, a Samples dim)
-        returns None and keeps bioio's dask path.
+        each level adds a scheduler and nothing else.  Returns None for
+        other formats, and for a store whose axes do not give *dims* by
+        dropping size-1 axes; those keep bioio's dask path.
+
+        Goes through the reader's open group, not the path, so that
+        ``fs_kwargs`` (e.g. for a private bucket) still apply.
         """
-        if (
-            self.path is None
-            or not self._is_ome_zarr
-            or len(self.scenes) != 1
-            or 'S' in dims
-        ):
+        if not self._is_ome_zarr:
             return None
         from .utils._ome_zarr import level_views
 
-        views = level_views(self.path, dims)
-        if views is None or len(views) != len(self.resolution_levels):
-            return None
-        return views
+        return level_views(
+            self.reader._zarr,
+            self.reader._multiscales_metadata[self.current_scene_index],
+            dims,
+        )
 
     @property
     def path_stem(self) -> str:
@@ -596,13 +600,21 @@ class nImage(BioImage):
 
     def _label_layer_tuples(self) -> list[LayerDataTuple]:
         """Labels layers for the image-labels of an OME-Zarr store."""
-        if self.path is None or not self._is_ome_zarr:
+        if not self._is_ome_zarr:
             return []
         from .utils._ome_zarr import read_labels
 
         base_name = self._base_layer_name
         tuples: list[LayerDataTuple] = []
-        for label in read_labels(self.path):
+        for label in read_labels(
+            self.reader._zarr, self.reference_xarray.dims
+        ):
+            data = label.levels
+            if len(data) == 1:
+                # In memory when it fits: napari can only paint on that.
+                data = data[0]
+                if not self._is_remote and self._fits_in_memory(data.nbytes):
+                    data = np.asarray(data)
             extra: dict = {}
             if label.colors:
                 extra['colormap'] = {
@@ -612,7 +624,7 @@ class nImage(BioImage):
                 }
             tuples.append(
                 build_layer_tuple(
-                    label.levels if len(label.levels) > 1 else label.levels[0],
+                    data,
                     layer_type='labels',
                     name=f'{label.name} :: {base_name}',
                     metadata=self.layer_metadata,
