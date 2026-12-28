@@ -58,60 +58,63 @@ def test_nImage_zarr_trailing_slash(resources_dir: Path):
     assert img.data.shape == (1, 1, 2, 4, 4)
 
 
-@pytest.mark.network
-def test_nImage_remote_zarr_trailing_slash():
+def test_nImage_remote_zarr_trailing_slash(
+    resources_dir: Path, serve_directory
+):
     """Test that a remote Zarr URL with a trailing slash is read correctly.
 
     Regression test: 'https://...9846152.zarr/' crashed with
     'Reader ndevio returned no data' because the trailing slash prevented
     bioio from matching the '*.zarr' extension pattern.
     """
-    remote_zarr = (
-        'https://uk1s3.embassy.ebi.ac.uk/idr/zarr/v0.4/idr0048A/9846152.zarr/'
-    )
+    remote_zarr = f'{serve_directory(resources_dir)}/{ZARR}/'
     img = nImage(remote_zarr)
     assert img._is_remote
-    assert not img.path.endswith('/')
     assert img.path == remote_zarr.rstrip('/')
-    assert img.xarray_dask_data is not None
+    assert img.xarray_dask_data.shape == (1, 1, 2, 4, 4)
 
 
-@pytest.mark.network
-def test_nImage_remote_zarr():
+def test_nImage_remote_zarr(make_ome_zarr, serve_directory):
     """Test that nImage can read a remote Zarr file."""
-    remote_zarr = 'https://uk1s3.embassy.ebi.ac.uk/ebi-ngff-challenge-2024/4ffaeed2-fa70-4907-820f-8a96ef683095.zarr'  # from https://github.com/bioio-devs/bioio-ome-zarr/blob/main/bioio_ome_zarr/tests/test_remote_read_zarrV3.py
+    store = make_ome_zarr('0.4')
+    remote_zarr = f'{serve_directory(store.parent)}/{store.name}'
     img = nImage(remote_zarr)
     assert img.path == remote_zarr
     assert img._is_remote
-    # original shape is (1, 2, 1, 512, 512) but layer_data is squeezed
-    assert img.reference_xarray.shape == (2, 512, 512)
+    # original shape is (1, 2, 1, 16, 16) but layer_data is squeezed
+    assert img.reference_xarray.shape == (2, 16, 16)
+    assert img.layer_scale == (0.5, 0.5)
 
 
-@pytest.mark.network
-def test_nImage_remote_zarr_v01v02_format(caplog):
+def test_nImage_remote_zarr_v01v02_format(
+    make_ome_zarr, serve_directory, caplog
+):
     """Test that nImage emits a warning for old OME-Zarr formats when reading remotely."""
-    remote_zarr = 'https://uk1s3.embassy.ebi.ac.uk/idr/zarr/v0.1/9836841.zarr'  # from https://github.com/ndev-kit/ndevio/issues/50
+    store = make_ome_zarr(
+        '0.1'
+    )  # like https://github.com/ndev-kit/ndevio/issues/50
+    remote_zarr = f'{serve_directory(store.parent)}/{store.name}'
     with caplog.at_level(
         'WARNING', logger='ndevio.bioio_plugins._compatibility'
     ):
         img = nImage(remote_zarr)
     assert img.path == remote_zarr
+    assert 'OME-Zarr compatibility warning' in caplog.text
     # should catch a key error due to old format
     # but still quietly create a scale with no units
     assert img.layer_scale == (1.0, 1.0)
     assert img.layer_units == (None, None)
 
 
-@pytest.mark.network
-def test_nimage_remote_v03_zarr():
-    """Test that nImage can read a real remote OME-Zarr v0.3 store."""
-    remote_zarr = 'https://uk1s3.embassy.ebi.ac.uk/idr/zarr/v0.3/9836842.zarr'
+def test_nimage_remote_v03_zarr(make_ome_zarr, serve_directory):
+    """Test that nImage can read a remote OME-Zarr v0.3 store."""
+    store = make_ome_zarr('0.3')
+    remote_zarr = f'{serve_directory(store.parent)}/{store.name}'
     img = nImage(remote_zarr)
     assert img.path == remote_zarr
     assert img._is_remote
-    assert img.reference_xarray is not None
-    tuples = img.get_layer_data_tuples()
-    assert len(tuples) > 0
+    assert img.layer_axis_labels == ('Y', 'X')
+    assert len(img.get_layer_data_tuples()) == 2
 
 
 def test_nImage_ome_reader(resources_dir: Path):
