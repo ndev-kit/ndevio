@@ -97,3 +97,6 @@ AGENTS.md
 
 # Scripts
 scripts/nimage_testing.py
+
+# Test against the newest releases, not a lockfile
+uv.lock
