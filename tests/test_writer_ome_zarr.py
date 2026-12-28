@@ -536,6 +536,21 @@ class TestNapariReopened:
         assert [tuple(d.shape) for d in data] == [(4, 32, 32), (4, 16, 16)]
         np.testing.assert_array_equal(np.asarray(data[0]), stack)
 
+    def test_a_layer_never_shown_has_no_contrast_to_save(
+        self, tmp_path, stack
+    ):
+        layers_mod = pytest.importorskip('napari.layers')
+        path = tmp_path / 'a.ome.zarr'
+        layer = layers_mod.Image(
+            [stack, stack[:, ::2, ::2]],
+            name='a',
+            multiscale=True,
+            visible=False,
+        )
+        write_layers_to_ome_zarr(str(path), [layer.as_layer_data_tuple()])
+        kwargs = nImage(path).get_layer_data_tuples()[0][1]
+        assert kwargs.get('contrast_limits') is None
+
     def test_reopened_labels_can_be_painted(self, tmp_path, stack, mask):
         layers_mod = pytest.importorskip('napari.layers')
         path = tmp_path / 'a.ome.zarr'

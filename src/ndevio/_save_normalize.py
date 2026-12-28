@@ -269,9 +269,16 @@ def label_colors(colormap: Any) -> dict[int, tuple[int, int, int, int]]:
 
 
 def _normalize_limits(limits: Any) -> tuple[float, float] | None:
+    """Contrast limits someone or something chose, else None.
+
+    napari gives a layer (0, 1) until it is first shown, so a hidden layer
+    may have it whatever its data holds.
+    """
     try:
         low, high = (float(v) for v in limits)
     except (TypeError, ValueError):
+        return None
+    if (low, high) == (0.0, 1.0):
         return None
     return (low, high) if low < high and math.isfinite(high - low) else None
 
