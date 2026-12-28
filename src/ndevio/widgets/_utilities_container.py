@@ -36,6 +36,18 @@ if TYPE_CHECKING:
     from napari.layers import Layer
 
 
+def _as_saveable_labels(data: np.ndarray) -> np.ndarray:
+    """Convert labels to the first OME-TIFF dtype that holds every id."""
+    low, high = int(data.min()), int(data.max())
+    for dtype in (np.uint16, np.int32, np.uint32):
+        info = np.iinfo(dtype)
+        if info.min <= low and high <= info.max:
+            return data.astype(dtype)
+    raise ValueError(
+        f'Label ids from {low} to {high} are too large to save as OME-TIFF.'
+    )
+
+
 def save_ome_tiff(
     data: np.ndarray,
     uri: Path,
@@ -772,9 +784,10 @@ class UtilitiesContainer(ScrollableContainer):
         for layer in layers:
             if isinstance(layer, ShapesLayer):
                 layer_data = layer.to_labels(labels_shape=shape_to_label_dim)
-                layer_data = layer_data.astype(np.int16)
+                layer_data = _as_saveable_labels(layer_data)
             else:
-                layer_data = layer.data
+                # Level 0 of a multiscale layer is the full resolution
+                layer_data = layer.data[0] if layer.multiscale else layer.data
 
             array_list.append(layer_data)
 
@@ -959,7 +972,7 @@ class UtilitiesContainer(ScrollableContainer):
             base_save_name=base_save_name,
         )
         self._scene_worker.yielded.connect(self._on_scene_extracted)
-        self._scene_worker.finished.connect(
+        self._scene_worker.returned.connect(
             partial(self._on_scenes_complete, scenes_list)
         )
         self._scene_worker.errored.connect(self._on_scene_error)
@@ -1056,9 +1069,16 @@ class UtilitiesContainer(ScrollableContainer):
         """Save the selected layers as OME-TIFF."""
         from napari.qt import create_worker
 
-        layer_data = self.concatenate_layers(
-            list(self._viewer.layers.selection)
-        )
+        layers = list(self._viewer.layers.selection)
+        is_rgb = any(getattr(layer, 'rgb', False) for layer in layers)
+        if is_rgb and len(layers) > 1:
+            self._results.value = (
+                'Not saved: an RGB layer has to be saved on its own.'
+                f'\nAt {time.strftime("%H:%M:%S")}'
+            )
+            return
+
+        layer_data = self.concatenate_layers(layers)
         layer_types = [
             type(layer).__name__ for layer in self._viewer.layers.selection
         ]
@@ -1078,22 +1098,18 @@ class UtilitiesContainer(ScrollableContainer):
         else:
             channel_names = [layer_save_type]
 
-        if layer_save_type == 'Shapes':
-            layer_data = layer_data.astype(np.int16)
-
-        elif layer_save_type == 'Labels':
-            if layer_data.max() > 65535:
-                layer_data = layer_data.astype(np.int32)
-            else:
-                layer_data = layer_data.astype(np.int16)
+        if layer_save_type in ['Shapes', 'Labels']:
+            layer_data = _as_saveable_labels(layer_data)
 
         if self._squeezed_dims_order:
             dim_order = 'C' + self._squeezed_dims_order
         else:
-            num_dims = len(layer_data.shape)
+            num_dims = len(layer_data.shape) - is_rgb
             dim_order = 'C' + ''.join(
                 [str(d) for d in 'TZYX'[-(num_dims - 1) :]]
             )
+        if is_rgb:
+            dim_order += 'S'
 
         self._layer_save_type = layer_save_type
 
@@ -1106,7 +1122,7 @@ class UtilitiesContainer(ScrollableContainer):
             image_name=self._save_name.value,
             physical_pixel_sizes=self.p_sizes,
         )
-        self._layer_save_worker.finished.connect(self._on_layer_save_complete)
+        self._layer_save_worker.returned.connect(self._on_layer_save_complete)
         self._layer_save_worker.errored.connect(self._on_layer_save_error)
         self._layer_save_worker.start()
 
