@@ -65,7 +65,7 @@ jobs:
           qt: true
           wm: herbstluftwm
 
-      # `uv pip` ignores uv.lock, so this gets the versions a new user gets
+      # no lockfile, so this gets the versions a new user gets
       - name: Install
         run: uv pip install -e . --group dev
 
