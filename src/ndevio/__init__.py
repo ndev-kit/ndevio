@@ -8,6 +8,9 @@ except ImportError:
 if TYPE_CHECKING:
     from .nimage import nImage as nImage
     from .utils import helpers as helpers
+    from .writers._ome_zarr import (
+        write_layers_to_ome_zarr as write_layers_to_ome_zarr,
+    )
 
 
 def __getattr__(name: str) -> object:
@@ -20,6 +23,10 @@ def __getattr__(name: str) -> object:
         from .utils import helpers
 
         return helpers
+    if name == 'write_layers_to_ome_zarr':
+        from .writers._ome_zarr import write_layers_to_ome_zarr
+
+        return write_layers_to_ome_zarr
     raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
 
 
@@ -27,4 +34,5 @@ __all__ = [
     '__version__',
     'helpers',
     'nImage',
+    'write_layers_to_ome_zarr',
 ]

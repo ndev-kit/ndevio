@@ -502,6 +502,23 @@ class nImage(BioImage):
             metadata.get('ome_metadata'), self.current_scene_index
         )
 
+    @property
+    def _recorded_layer_types(self) -> list[str]:
+        """Per channel, the layer type that ndevio's writer recorded.
+
+        OME-Zarr can't say that channels are labels when there is no image
+        to store them under, so the writer adds an ``ndevio`` attribute.
+        """
+        raw = self._resolved_metadata.metadata['raw_image_metadata']
+        ours = (getattr(raw, 'attributes', None) or {}).get('ndevio')
+        types = ours.get('layer_types') if isinstance(ours, dict) else None
+        if not isinstance(types, list) or not set(types) <= {
+            'image',
+            'labels',
+        }:
+            return []
+        return types
+
     def get_layer_data_tuples(
         self,
         layer_type: str | None = None,
@@ -651,6 +668,7 @@ class nImage(BioImage):
             ]
 
         display = self._channel_display
+        recorded = self._recorded_layer_types
         channel_dim = 'C'
 
         # Single channel (no C dimension to split)
@@ -661,6 +679,7 @@ class nImage(BioImage):
                 channel_types=channel_types,
                 channel_name=channel_name or '',
                 path_stem=self.path_stem,
+                recorded=recorded[0] if recorded else None,
             )
             extra_kwargs = {
                 **(
@@ -694,6 +713,7 @@ class nImage(BioImage):
                 channel_types=channel_types,
                 channel_name=channel_name,
                 path_stem=self.path_stem,
+                recorded=recorded[i] if i < len(recorded) else None,
             )
 
             # Slice along channel axis for each resolution level
