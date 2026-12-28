@@ -77,6 +77,9 @@ build-backend = "hatchling.build"
 source = "vcs"
 fallback_version = "0.0.1+nogit"
 
+[tool.hatch.build.hooks.vcs]
+version-file = "src/ndevio/_version.py"
+
 [tool.pytest.ini_options]
 minversion = "6.0"
 addopts = ["-ra", "--showlocals", "--strict-markers", "--strict-config"]
