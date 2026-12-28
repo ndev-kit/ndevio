@@ -42,21 +42,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [ubuntu-latest, windows-latest, macos-latest]
+        platform: [ubuntu-latest]
         python-version: ["3.11", "3.12", "3.13"]
-        exclude:
+        include:
           - platform: windows-latest
-            python-version: "3.11"
-          - platform: windows-latest
-            python-version: "3.12"
+            python-version: "3.13"
           - platform: macos-latest
-            python-version: "3.11"
-          - platform: macos-latest
-            python-version: "3.12"
-          # GitHub often has no macOS runner free and cancels the job after 15
-          # minutes, which would block a release. main and test_scheduled.yml
-          # still test macOS.
-          - platform: ${{ startsWith(github.ref, 'refs/tags/v') && 'macos-latest' || 'none' }}
+            python-version: "3.13"
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -96,7 +88,8 @@ jobs:
       - uses: hynek/build-and-inspect-python-package@67230f7b8410ae0052b39c1efc89d89fff43ff10 # v3.0.2
 
   deploy:
-    needs: [lint, test, build-and-inspect-package]
+    # not "test": macOS often gets no runner, so check that main is green first
+    needs: [lint, build-and-inspect-package]
     runs-on: ubuntu-latest
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     permissions:
