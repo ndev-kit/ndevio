@@ -219,14 +219,36 @@ def test_save_multiscale_layer_at_full_resolution(
     np.testing.assert_array_equal(saved.data.squeeze(), full)
 
 
-def test_save_rgb_layer_is_refused(make_napari_viewer, tmp_path: Path):
+@pytest.mark.parametrize('shape', [(8, 9, 3), (8, 9, 4), (5, 8, 9, 3)])
+def test_save_rgb_layer_reopens_as_rgb(
+    qtbot, make_napari_viewer, tmp_path: Path, shape
+):
+    rgb = np.arange(np.prod(shape), dtype=np.uint16).reshape(shape)
     viewer = make_napari_viewer()
-    viewer.add_image(np.zeros((8, 8, 3), dtype=np.uint8), rgb=True, name='pic')
+    viewer.add_image(rgb, rgb=True)
 
     container = _save_only_layer(viewer, tmp_path)
+    qtbot.waitUntil(lambda: 'Saved' in container._results.value, timeout=60000)
+
+    saved = nImage(tmp_path / 'Image' / 'test.tiff')
+    ((data, kwargs, _),) = saved.get_layer_data_tuples()
+    assert kwargs['rgb']
+    np.testing.assert_array_equal(data[0], rgb)
+
+
+def test_save_rgb_layer_with_others_is_refused(
+    make_napari_viewer, tmp_path: Path
+):
+    viewer = make_napari_viewer()
+    viewer.add_image(np.zeros((8, 8, 3), dtype=np.uint8), rgb=True)
+    viewer.add_image(np.zeros((8, 8)))
+    container = UtilitiesContainer(viewer)
+    container._save_directory.value = tmp_path
+    viewer.layers.select_all()
+
+    container.save_layers_as_ome_tiff()
 
     assert 'Not saved' in container._results.value
-    assert 'pic' in container._results.value
     assert not list(tmp_path.iterdir())
 
 

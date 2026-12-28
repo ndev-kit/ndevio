@@ -1069,23 +1069,16 @@ class UtilitiesContainer(ScrollableContainer):
         """Save the selected layers as OME-TIFF."""
         from napari.qt import create_worker
 
-        rgb_names = [
-            layer.name
-            for layer in self._viewer.layers.selection
-            if getattr(layer, 'rgb', False)
-        ]
-        if rgb_names:
+        layers = list(self._viewer.layers.selection)
+        is_rgb = any(getattr(layer, 'rgb', False) for layer in layers)
+        if is_rgb and len(layers) > 1:
             self._results.value = (
-                f'Not saved: RGB layers ({", ".join(rgb_names)}) cannot be '
-                'saved here.\nRight-click the layer and choose "Split RGB", '
-                'then save the split layers.'
+                'Not saved: an RGB layer has to be saved on its own.'
                 f'\nAt {time.strftime("%H:%M:%S")}'
             )
             return
 
-        layer_data = self.concatenate_layers(
-            list(self._viewer.layers.selection)
-        )
+        layer_data = self.concatenate_layers(layers)
         layer_types = [
             type(layer).__name__ for layer in self._viewer.layers.selection
         ]
@@ -1111,10 +1104,12 @@ class UtilitiesContainer(ScrollableContainer):
         if self._squeezed_dims_order:
             dim_order = 'C' + self._squeezed_dims_order
         else:
-            num_dims = len(layer_data.shape)
+            num_dims = len(layer_data.shape) - is_rgb
             dim_order = 'C' + ''.join(
                 [str(d) for d in 'TZYX'[-(num_dims - 1) :]]
             )
+        if is_rgb:
+            dim_order += 'S'
 
         self._layer_save_type = layer_save_type
 
