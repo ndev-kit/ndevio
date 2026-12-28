@@ -1,8 +1,6 @@
 """Write napari layers to OME-Zarr (NGFF 0.5, Zarr v3).
 
-Public API
-----------
-write_layers_to_ome_zarr  -- napari writer; accepts FullLayerData tuples.
+:func:`write_layers_to_ome_zarr` is the public API and the napari writer.
 
 What is written, so that :class:`ndevio.nImage` reads back the same layers:
 
@@ -11,7 +9,7 @@ napari layer           OME-Zarr
 =====================  ==================================================
 image layers           channels of the root image, stacked on a ``c`` axis
 name                   ``omero.channels[].label``
-colormap               ``omero.channels[].color`` (the colormap's end colour)
+colormap               ``omero.channels[].color`` (the colormap's brighter end)
 contrast_limits        ``omero.channels[].window.start`` / ``.end``
 visible                ``omero.channels[].active``
 scale, units, axes     ``multiscales[].axes`` and ``coordinateTransformations``
@@ -31,15 +29,16 @@ writes the same layout.
 
 from __future__ import annotations
 
+import re
+import shutil
+import uuid
+from collections.abc import Iterable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import numpy as np
 
-from ._save_normalize import normalize_layer_data
-
-if TYPE_CHECKING:
-    from ._save_model import LayerSaveSpec
+from ._save_normalize import LayerSaveSpec, normalize_layer_data
 
 NGFF_VERSION = '0.5'
 LABELS_GROUP = 'labels'
@@ -61,7 +60,9 @@ def write_layers_to_ome_zarr(
     Parameters
     ----------
     path : str
-        Where to write the store (``.ome.zarr``).  Replaced if it exists.
+        Where to write the store (``.ome.zarr``), on a local disk.  A Zarr
+        store that is already there is replaced, once the new one is
+        complete; anything else there raises ``FileExistsError``.
     layer_data : list of (data, attributes, layer_type)
         napari's FullLayerData tuples, as napari hands them to a writer or
         as ``Layer.as_layer_data_tuple()`` returns them.  Image layers must
@@ -75,21 +76,60 @@ def write_layers_to_ome_zarr(
 
     """
     specs = normalize_layer_data(layer_data)
-    _write_specs(str(path), specs)
+    if re.match(r'^[a-z0-9]+://', str(path)):
+        raise ValueError(f'OME-Zarr is only written to a local path: {path}')
+    _write_and_replace(Path(path), specs)
     return [str(path)]
 
 
 # --- the store ------------------------------------------------------------
 
 
-def _write_specs(path: str, specs: list[LayerSaveSpec]) -> None:
+def _write_and_replace(path: Path, specs: list[LayerSaveSpec]) -> None:
+    """Write next to *path*, then swap the finished store in.
+
+    The layers may read lazily from the very store being replaced, and
+    clearing it first would silently write zeros.  It also means that a
+    save that fails leaves the old store as it was.
+    """
+    if path.exists() and not _is_zarr(path):
+        raise FileExistsError(f'{path} exists and is not a Zarr store.')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    staging = path.parent / f'.{uuid.uuid4().hex[:8]}.tmp'
+    staging.mkdir()
+    new, old = staging / 'new', staging / 'old'
+    try:
+        _write_specs(str(new), specs, image_name=path.stem)
+        if path.exists():
+            path.rename(old)
+        try:
+            new.rename(path)
+        except OSError:
+            if old.exists():
+                old.rename(path)
+            raise
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
+def _is_zarr(path: Path) -> bool:
+    """Whether *path* is a Zarr store (or an empty folder)."""
+    return path.is_dir() and (
+        any((path / f).exists() for f in ('zarr.json', '.zgroup', '.zarray'))
+        or not any(path.iterdir())
+    )
+
+
+def _write_specs(
+    path: str, specs: list[LayerSaveSpec], image_name: str
+) -> None:
     import zarr
 
     images = [s for s in specs if s.layer_type == 'image']
     labels = [s for s in specs if s.layer_type == 'labels']
     root_specs, label_specs = (images, labels) if images else (labels, [])
 
-    level_shapes = _write_root_image(path, root_specs, Path(path).stem)
+    level_shapes = _write_root_image(path, root_specs, image_name)
 
     root = zarr.open_group(path, mode='r+')
     if not images:
@@ -98,30 +138,50 @@ def _write_specs(path: str, specs: list[LayerSaveSpec]) -> None:
             'layer_types': [s.layer_type for s in root_specs],
         }
     if label_specs:
-        group = root.require_group(LABELS_GROUP)
-        group.attrs['ome'] = {
+        folders = _label_folders([s.name for s in label_specs])
+        root.require_group(LABELS_GROUP).attrs['ome'] = {
             'version': NGFF_VERSION,
-            'labels': [s.name for s in label_specs],
+            'labels': folders,
         }
-        spatial_shapes = [shape[1:] for shape in level_shapes]
-        for spec in label_specs:
-            _write_label(
-                f'{path}/{LABELS_GROUP}/{spec.name}', spec, spatial_shapes
-            )
+        for spec, folder in zip(label_specs, folders, strict=True):
+            _write_label(f'{path}/{LABELS_GROUP}/{folder}', spec, level_shapes)
+
+
+def _label_folders(names: list[str]) -> list[str]:
+    """A folder name for each label image, valid and distinct on any OS."""
+    folders: list[str] = []
+    for name in names:
+        base = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', name).strip(' .')
+        base = folder = base or 'labels'
+        n = 1
+        while folder.lower() in (f.lower() for f in folders):
+            n += 1
+            folder = f'{base}_{n}'
+        folders.append(folder)
+    return folders
 
 
 def _write_root_image(
     path: str, specs: list[LayerSaveSpec], image_name: str
 ) -> list[tuple[int, ...]]:
-    """Stack *specs* on a ``c`` axis and write them; return the level shapes."""
+    """Write *specs* as the channels of one image.
+
+    Returns the shape of each level, without the channel axis.
+    """
     import dask.array as da
     from bioio_ome_zarr.writers import Channel, OMEZarrWriter
 
     first = specs[0]
-    stacked = da.stack([_lazy(s.data_levels[0]) for s in specs], axis=0)
+    # NGFF orders axes time, channel, space.
+    c = 1 if first.axis_labels[0] == 'T' else 0
+
+    def with_channel(values: Iterable[Any], channel: Any) -> list[Any]:
+        values = list(values)
+        return [*values[:c], channel, *values[c:]]
+
+    stacked = da.stack([_lazy(s.data_levels[0]) for s in specs], axis=c)
     level_shapes = [
-        (len(specs), *(int(d) for d in np.shape(level)))
-        for level in first.data_levels
+        tuple(int(d) for d in np.shape(level)) for level in first.data_levels
     ]
     channels = [
         Channel(
@@ -134,15 +194,14 @@ def _write_root_image(
     ]
     writer = OMEZarrWriter(
         store=path,
-        level_shapes=level_shapes,
+        level_shapes=[with_channel(s, len(specs)) for s in level_shapes],
         dtype=stacked.dtype,
         zarr_format=3,
         image_name=image_name,
         channels=channels,
-        axes_names=['c', *(a.lower() for a in first.axis_labels)],
-        axes_types=['channel', *(_axis_type(a) for a in first.axis_labels)],
-        axes_units=[None, *first.units],
-        physical_pixel_size=[1.0, *first.scale],
+        axes_names=with_channel((a.lower() for a in first.axis_labels), 'c'),
+        axes_units=with_channel(first.units, None),
+        physical_pixel_size=with_channel(first.scale, 1.0),
     )
     writer.write_full_volume(stacked)
     return level_shapes
@@ -165,7 +224,6 @@ def _write_label(
         zarr_format=3,
         image_name=spec.name,
         axes_names=[a.lower() for a in spec.axis_labels],
-        axes_types=[_axis_type(a) for a in spec.axis_labels],
         axes_units=list(spec.units),
         physical_pixel_size=list(spec.scale),
     )
@@ -188,7 +246,10 @@ def _write_label(
 
 
 def _window(spec: LayerSaveSpec, dtype: np.dtype) -> dict[str, float]:
-    """OMERO window: the dtype's range, and the layer's contrast limits."""
+    """OMERO window: the dtype's range, and the layer's contrast limits.
+
+    Floats have no useful range, so theirs is the contrast limits.
+    """
     if np.issubdtype(dtype, np.integer):
         info = np.iinfo(dtype)
         low, high = float(info.min), float(info.max)
@@ -207,7 +268,3 @@ def _lazy(level: Any) -> Any:
     if not hasattr(level, 'shape'):
         level = np.asarray(level)
     return da.from_array(level, chunks='auto')
-
-
-def _axis_type(axis_name: str) -> str:
-    return 'time' if axis_name.upper() == 'T' else 'space'

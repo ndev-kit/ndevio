@@ -315,3 +315,235 @@ def test_viewer_save_and_reopen(make_napari_viewer, tmp_path, stack, mask):
     assert tuple(image.contrast_limits) == (50, 1500)
     assert labels.name.startswith('nuclei')
     np.testing.assert_array_equal(np.asarray(labels.data), painted.data)
+
+
+class TestReplacingAStore:
+    """Saving over a store must never lose what was asked to be saved."""
+
+    def test_layers_that_read_from_the_store_being_replaced(
+        self, tmp_path, stack, mask
+    ):
+        path = tmp_path / 'a.ome.zarr'
+        levels = [stack, stack[:, ::2, ::2]]
+        write_layers_to_ome_zarr(
+            str(path), [_image(levels, 'DAPI'), _labels(mask, 'nuclei')]
+        )
+        # Multiscale layers read the store lazily, from the path written to.
+        write_layers_to_ome_zarr(
+            str(path), nImage(path).get_layer_data_tuples()
+        )
+        image, labels = nImage(path).get_layer_data_tuples()
+        np.testing.assert_array_equal(_level0(image[0]), stack)
+        np.testing.assert_array_equal(_level0(labels[0]), mask)
+
+    def test_a_failed_save_leaves_the_old_store(self, tmp_path, stack):
+        import dask.array as da
+
+        def fail(block):
+            raise RuntimeError('disk on fire')
+
+        path = tmp_path / 'a.ome.zarr'
+        write_layers_to_ome_zarr(str(path), [_image(stack, 'DAPI')])
+        bad = da.from_array(stack).map_blocks(
+            fail, dtype=stack.dtype, meta=np.empty((0, 0, 0), stack.dtype)
+        )
+        with pytest.raises(RuntimeError, match='disk on fire'):
+            write_layers_to_ome_zarr(str(path), [_image(bad, 'GFP')])
+        img = nImage(path)
+        assert list(img.channel_names) == ['DAPI']
+        np.testing.assert_array_equal(_level0(img.layer_data), stack)
+        assert [p.name for p in tmp_path.iterdir()] == ['a.ome.zarr']
+
+    def test_a_folder_that_is_not_zarr_is_not_replaced(self, tmp_path, stack):
+        path = tmp_path / 'mine.zarr'
+        path.mkdir()
+        (path / 'notes.txt').write_text('keep me')
+        with pytest.raises(FileExistsError, match='not a Zarr store'):
+            write_layers_to_ome_zarr(str(path), [_image(stack, 'DAPI')])
+        assert (path / 'notes.txt').read_text() == 'keep me'
+
+    def test_remote_destinations_are_refused(self, stack):
+        with pytest.raises(ValueError, match='local'):
+            write_layers_to_ome_zarr(
+                's3://bucket/a.ome.zarr', [_image(stack, 'DAPI')]
+            )
+
+
+class TestAxes:
+    def test_time_comes_before_channel(self, tmp_path, stack):
+        """NGFF: time first, then channel, then space."""
+        path = tmp_path / 't.ome.zarr'
+        attrs = {
+            'scale': (3.0, 0.5, 0.5),
+            'axis_labels': ('T', 'Y', 'X'),
+            'units': ('second', UM, UM),
+        }
+        other = stack[::-1].copy()
+        write_layers_to_ome_zarr(
+            str(path),
+            [_image(stack, 'a', **attrs), _image(other, 'b', **attrs)],
+        )
+        ome = zarr.open_group(str(path), mode='r').attrs['ome']
+        axes = ome['multiscales'][0]['axes']
+        assert [ax['name'] for ax in axes] == ['t', 'c', 'y', 'x']
+        img = nImage(path)
+        assert img.layer_axis_labels == ('T', 'Y', 'X')
+        assert img.layer_scale == (3.0, 0.5, 0.5)
+        layers = img.get_layer_data_tuples()
+        np.testing.assert_array_equal(_level0(layers[0][0]), stack)
+        np.testing.assert_array_equal(_level0(layers[1][0]), other)
+
+    def test_only_some_axes_named(self, tmp_path, stack):
+        path = tmp_path / 'a.ome.zarr'
+        write_layers_to_ome_zarr(
+            str(path), [_image(stack, 'a', axis_labels=('-3', 'y', 'x'))]
+        )
+        assert nImage(path).layer_axis_labels == ('Z', 'Y', 'X')
+
+    @pytest.mark.parametrize(
+        'names',
+        [('C', 'Y', 'X'), ('plane', 'row', 'col'), ('Z', 'T', 'X')],
+    )
+    def test_axes_ngff_cannot_hold_are_refused(self, tmp_path, stack, names):
+        with pytest.raises(SaveNormalizationError, match='axes'):
+            write_layers_to_ome_zarr(
+                str(tmp_path / 'a.ome.zarr'),
+                [_image(stack, 'a', axis_labels=names)],
+            )
+
+
+class TestStacking:
+    def test_images_must_share_a_shape(self, tmp_path, stack):
+        with pytest.raises(SaveNormalizationError, match='share shape'):
+            write_layers_to_ome_zarr(
+                str(tmp_path / 'a.ome.zarr'),
+                [_image(stack, 'a'), _image(stack[:, :16], 'b')],
+            )
+
+    def test_dtypes_with_no_exact_common_type_are_refused(
+        self, tmp_path, stack
+    ):
+        with pytest.raises(SaveNormalizationError, match='int64'):
+            write_layers_to_ome_zarr(
+                str(tmp_path / 'a.ome.zarr'),
+                [
+                    _image(stack.astype('int64'), 'a'),
+                    _image(stack.astype('uint64'), 'b'),
+                ],
+            )
+
+
+class TestLabelNames:
+    def test_names_a_folder_cannot_have(self, tmp_path, stack, mask):
+        path = tmp_path / 'a.ome.zarr'
+        write_layers_to_ome_zarr(
+            str(path), [_image(stack, 'a'), _labels(mask, 'cells: 1/2?')]
+        )
+        assert [p.name for p in (path / 'labels').iterdir() if p.is_dir()] == [
+            'cells_ 1_2_'
+        ]
+        assert _kinds(path) == ['image', 'labels']
+
+    def test_names_that_differ_only_by_case(self, tmp_path, stack, mask):
+        path = tmp_path / 'a.ome.zarr'
+        write_layers_to_ome_zarr(
+            str(path),
+            [
+                _image(stack, 'a'),
+                _labels(mask, 'Cells'),
+                _labels(mask * 3, 'cells'),
+            ],
+        )
+        labels = nImage(path).get_layer_data_tuples()[1:]
+        assert [_level0(data).max() for data, _, _ in labels] == [2, 6]
+
+    def test_saving_reopened_layers_keeps_the_short_names(
+        self, tmp_path, stack, mask
+    ):
+        first, second = tmp_path / 'a.ome.zarr', tmp_path / 'b.ome.zarr'
+        write_layers_to_ome_zarr(
+            str(first), [_image(stack, 'DAPI'), _labels(mask, 'nuclei')]
+        )
+        write_layers_to_ome_zarr(
+            str(second), nImage(first).get_layer_data_tuples()
+        )
+        assert list(nImage(second).channel_names) == ['DAPI']
+        root = zarr.open_group(str(second), mode='r')
+        assert root['labels'].attrs['ome']['labels'] == ['nuclei']
+
+
+class TestDisplay:
+    def _back(self, path, *layers):
+        write_layers_to_ome_zarr(str(path), list(layers))
+        return [kw for _, kw, _ in nImage(path).get_layer_data_tuples()]
+
+    def test_float_contrast_limits(self, tmp_path, stack):
+        data = stack.astype('float32')
+        (kw,) = self._back(
+            tmp_path / 'a.ome.zarr',
+            _image(data, 'a', contrast_limits=(10.0, 500.0)),
+        )
+        assert kw['contrast_limits'] == (10.0, 500.0)
+
+    def test_float_with_no_contrast_limits_leaves_them_to_napari(
+        self, tmp_path, stack
+    ):
+        (kw,) = self._back(
+            tmp_path / 'a.ome.zarr', _image(stack.astype('float32'), 'a')
+        )
+        assert 'contrast_limits' not in kw
+
+    def test_two_channels_of_one_colour(self, tmp_path, stack):
+        kws = self._back(
+            tmp_path / 'a.ome.zarr',
+            _image(stack, 'a', colormap='red'),
+            _image(stack, 'b', colormap='red'),
+        )
+        assert [kw['colormap'] for kw in kws] == ['#ff0000', '#ff0000']
+
+    def test_an_inverted_colormap_is_not_all_black(self, tmp_path, stack):
+        (kw,) = self._back(
+            tmp_path / 'a.ome.zarr', _image(stack, 'a', colormap='gray_r')
+        )
+        assert kw['colormap'] == '#ffffff'
+
+    def test_a_moved_layer_warns(self, tmp_path, stack, caplog):
+        write_layers_to_ome_zarr(
+            str(tmp_path / 'a.ome.zarr'),
+            [_image(stack, 'a', translate=(0, 5, 5))],
+        )
+        assert 'translate' in caplog.text
+
+    def test_a_plain_napari_layer_does_not_warn(self, tmp_path, stack, caplog):
+        layers_mod = pytest.importorskip('napari.layers')
+        layer = layers_mod.Image(stack, name='a', scale=(2, 1, 1))
+        write_layers_to_ome_zarr(
+            str(tmp_path / 'a.ome.zarr'), [layer.as_layer_data_tuple()]
+        )
+        assert 'not saved' not in caplog.text
+
+
+class TestNapariReopened:
+    def test_multiscale_layer(self, tmp_path, stack):
+        """napari wraps multiscale data in its own sequence type."""
+        layers_mod = pytest.importorskip('napari.layers')
+        path = tmp_path / 'a.ome.zarr'
+        layer = layers_mod.Image(
+            [stack, stack[:, ::2, ::2]], name='a', multiscale=True
+        )
+        write_layers_to_ome_zarr(str(path), [layer.as_layer_data_tuple()])
+        data = nImage(path).get_layer_data_tuples()[0][0]
+        assert [tuple(d.shape) for d in data] == [(4, 32, 32), (4, 16, 16)]
+        np.testing.assert_array_equal(np.asarray(data[0]), stack)
+
+    def test_reopened_labels_can_be_painted(self, tmp_path, stack, mask):
+        layers_mod = pytest.importorskip('napari.layers')
+        path = tmp_path / 'a.ome.zarr'
+        write_layers_to_ome_zarr(
+            str(path), [_image(stack, 'a'), _labels(mask, 'nuclei')]
+        )
+        labels = layers_mod.Layer.create(
+            *nImage(path).get_layer_data_tuples()[1]
+        )
+        labels.data_setitem((np.array([1]), np.array([0]), np.array([0])), 7)
+        assert labels.data[1, 0, 0] == 7

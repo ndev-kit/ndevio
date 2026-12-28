@@ -1,25 +1,27 @@
-"""Normalize napari FullLayerData tuples into :class:`LayerSaveSpec` objects.
+"""Turn napari's layer data tuples into what the OME-Zarr writer needs.
 
-A FullLayerData tuple is ``(data, attributes, layer_type)`` where ``data``
-is either a single array (single-resolution) or a list of arrays ordered
-from highest to lowest resolution (multiscale).  This module converts
-that loose structure into a typed, validated :class:`LayerSaveSpec`.
+napari hands a writer ``(data, attributes, layer_type)`` tuples, where
+``data`` is one array or a multiscale sequence of them.  Each becomes a
+validated :class:`LayerSaveSpec`.
 """
 
 from __future__ import annotations
 
+import logging
+import math
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
 
-from ._save_model import LayerSaveSpec
+logger = logging.getLogger(__name__)
 
 SUPPORTED_LAYER_TYPES = frozenset({'image', 'labels'})
 
-# Axes a layer may have; the writer adds C in front when it stacks layers.
-_DEFAULT_AXES = ('T', 'Z', 'Y', 'X')
+# The axes a layer may have, in NGFF's order; the writer adds C.
+_AXES = ('T', 'Z', 'Y', 'X')
 
 # napari names unnamed axes '-1', '-2', ...
 _PLACEHOLDER_AXIS = re.compile(r'^-\d+$')
@@ -29,9 +31,31 @@ _NO_UNIT = frozenset({'pixel', 'px', ''})
 
 _HEX = re.compile(r'^#?([0-9a-fA-F]{6})([0-9a-fA-F]{2})?$')
 
+# Between the channel and the file in the names nImage gives layers.
+_NAME_DELIMITER = ' :: '
+
 
 class SaveNormalizationError(ValueError):
     """Raised when napari layer data cannot be normalized for saving."""
+
+
+@dataclass(frozen=True)
+class LayerSaveSpec:
+    """One napari layer, checked and ready to write."""
+
+    data_levels: tuple[Any, ...]  # level 0 first (highest resolution)
+    layer_type: str
+    name: str
+    scale: tuple[float, ...]
+    axis_labels: tuple[str, ...]
+    units: tuple[str | None, ...]
+    # Display, written to omero.channels (images) or image-label (labels).
+    color: str | None = None  # 'RRGGBB'
+    contrast_limits: tuple[float, float] | None = None
+    visible: bool = True
+    label_colors: dict[int, tuple[int, int, int, int]] = field(
+        default_factory=dict
+    )
 
 
 def normalize_layer_data(
@@ -44,9 +68,10 @@ def normalize_layer_data(
     OME-Zarr layout without adding a spurious sample axis.
     """
     specs: list[LayerSaveSpec] = []
-    for entry in layer_data:
+    for entry in _with_short_names(layer_data):
         _, attrs, _ = entry
-        if (attrs or {}).get('rgb'):
+        _warn_if_moved(attrs)
+        if attrs.get('rgb'):
             specs.extend(_normalize_rgb_as_channel_specs(entry))
         else:
             specs.append(_normalize_single_layer(entry))
@@ -54,10 +79,57 @@ def normalize_layer_data(
     return specs
 
 
+def _with_short_names(
+    layer_data: list[tuple[Any, dict[str, Any], str]],
+) -> list[tuple[Any, dict[str, Any], str]]:
+    """Name layers ``'DAPI'``, not ``'DAPI :: 0 :: Image :: cells.ome'``.
+
+    nImage adds the scene and file to the names of the layers it opens.
+    Written back, they would pile up with every save.  Layers of one type
+    whose short names would clash keep their full names.
+    """
+    short: dict[str, list[str]] = {}
+    for _, attrs, kind in layer_data:
+        name = str((attrs or {}).get('name') or '')
+        short.setdefault(kind, []).append(name.split(_NAME_DELIMITER)[0])
+    named = []
+    for data, attrs, kind in layer_data:
+        attrs = dict(attrs or {})
+        name = str(attrs.get('name') or '').split(_NAME_DELIMITER)[0]
+        # nImage gives an RGB layer no channel name to shorten to.
+        if not attrs.get('rgb') and short[kind].count(name) == 1:
+            attrs['name'] = name
+        named.append((data, attrs, kind))
+    return named
+
+
+def _warn_if_moved(attrs: Mapping[str, Any]) -> None:
+    """Say so when a layer has a transform that is not written."""
+    lost = []
+    for key in ('translate', 'shear'):
+        value = attrs.get(key)
+        if value is not None and np.any(np.asarray(value, dtype=float)):
+            lost.append(key)
+    for key in ('rotate', 'affine'):
+        value = attrs.get(key)
+        if value is None:
+            continue
+        value = np.asarray(value, dtype=float)
+        still = np.eye(len(value)) if value.ndim == 2 else 0
+        if not np.allclose(value, still):
+            lost.append(key)
+    if lost:
+        logger.warning(
+            'Layer %r: %s not saved to OME-Zarr, only scale is.',
+            attrs.get('name'),
+            ', '.join(lost),
+        )
+
+
 def _normalize_rgb_as_channel_specs(
     entry: tuple[Any, dict[str, Any], str],
 ) -> list[LayerSaveSpec]:
-    """Expand a single RGB layer (\u2026, S) into one LayerSaveSpec per colour channel.
+    """Expand a single RGB layer ``(..., S)`` into one LayerSaveSpec per colour channel.
 
     napari stores RGB images with the samples axis last ``(Y, X, S)`` and sets
     ``rgb=True`` in layer attributes.  OME-Zarr has no Samples axis; each
@@ -65,14 +137,11 @@ def _normalize_rgb_as_channel_specs(
     ``(S, Y, X)``, stacked naturally by the writer.
     """
     data, attrs, _ = entry
-    attrs = attrs or {}
     data_levels = _normalize_levels(data)
-    arr0 = np.asarray(data_levels[0])
-    n_channels = arr0.shape[-1]
-    channel_labels = ('R', 'G', 'B', 'A')[:n_channels]
-    spatial_ndim = arr0.ndim - 1
+    shape = np.shape(data_levels[0])
+    channel_labels = ('R', 'G', 'B', 'A')[: shape[-1]]
     axis_labels = _normalize_axis_labels(
-        attrs.get('axis_labels'), spatial_ndim
+        attrs.get('axis_labels'), len(shape) - 1
     )
     scale = _normalize_scale(attrs.get('scale'), len(axis_labels))
     units = _normalize_units(attrs.get('units'), len(axis_labels))
@@ -80,7 +149,7 @@ def _normalize_rgb_as_channel_specs(
     colors = {'R': 'FF0000', 'G': '00FF00', 'B': '0000FF', 'A': 'FFFFFF'}
     return [
         LayerSaveSpec(
-            data_levels=tuple(np.asarray(lvl)[..., i] for lvl in data_levels),
+            data_levels=tuple(lvl[..., i] for lvl in data_levels),
             layer_type='image',
             name=f'{base_name}_{ch}',
             scale=scale,
@@ -96,8 +165,7 @@ def _normalize_rgb_as_channel_specs(
 def _normalize_single_layer(
     entry: tuple[Any, dict[str, Any], str],
 ) -> LayerSaveSpec:
-    data, attributes, layer_type = entry
-    attrs = attributes or {}
+    data, attrs, layer_type = entry
     normalized_type = (layer_type or 'image').lower()
 
     if normalized_type not in SUPPORTED_LAYER_TYPES:
@@ -106,19 +174,15 @@ def _normalize_single_layer(
         )
 
     data_levels = _normalize_levels(data)
-    array = data_levels[0]
-    ndim = (
-        int(array.ndim)
-        if hasattr(array, 'ndim')
-        else int(np.asarray(array).ndim)
+    axis_labels = _normalize_axis_labels(
+        attrs.get('axis_labels'), len(np.shape(data_levels[0]))
     )
-    axis_labels = _normalize_axis_labels(attrs.get('axis_labels'), ndim)
     scale = _normalize_scale(attrs.get('scale'), len(axis_labels))
     units = _normalize_units(attrs.get('units'), len(axis_labels))
 
     display: dict[str, Any] = {'visible': bool(attrs.get('visible', True))}
     if normalized_type == 'image':
-        display['color'] = colormap_end_color(attrs.get('colormap'))
+        display['color'] = colormap_color(attrs.get('colormap'))
         display['contrast_limits'] = _normalize_limits(
             attrs.get('contrast_limits')
         )
@@ -136,14 +200,16 @@ def _normalize_single_layer(
     )
 
 
-def colormap_end_color(colormap: Any) -> str | None:
-    """The colour a linear colormap ends on, as OMERO's ``'RRGGBB'``.
+def colormap_color(colormap: Any) -> str | None:
+    """The brighter end of a colormap, as OMERO's ``'RRGGBB'``.
 
-    OMERO stores one colour per channel, which is what a single-hue napari
-    colormap is.  For a many-colour LUT (``'magma'``) the end colour is the
-    closest OMERO can say.  Accepts napari's layer state (a dict with
-    ``colors``), a ``Colormap``, a hex string, or a colormap name (looked up
-    in napari, if it is installed).
+    OMERO stores one colour per channel, drawn from black, which is what a
+    single-hue napari colormap is.  For a many-colour LUT (``'magma'``) or
+    an inverted one, the brighter end is the closest OMERO can say.
+
+    Accepts napari's layer state (a dict with ``colors``), a ``Colormap``, a
+    hex string, or a colormap name (looked up in napari, if it is
+    installed).
     """
     if colormap is None:
         return None
@@ -166,8 +232,9 @@ def colormap_end_color(colormap: Any) -> str | None:
     )
     if colors is None:
         return None
-    end = np.asarray(colors, dtype=float)[-1]
-    return ''.join(f'{round(float(c) * 255):02X}' for c in end[:3])
+    colors = np.asarray(colors, dtype=float)[:, :3]
+    brighter = max(colors[-1], colors[0], key=lambda c: c.sum())
+    return ''.join(f'{round(float(c) * 255):02X}' for c in brighter)
 
 
 def label_colors(colormap: Any) -> dict[int, tuple[int, int, int, int]]:
@@ -206,39 +273,53 @@ def _normalize_limits(limits: Any) -> tuple[float, float] | None:
         low, high = (float(v) for v in limits)
     except (TypeError, ValueError):
         return None
-    return (low, high) if low < high else None
+    return (low, high) if low < high and math.isfinite(high - low) else None
 
 
 def _normalize_levels(data: Any) -> tuple[Any, ...]:
-    """Return a tuple of resolution-level arrays from single or multiscale data."""
-    if isinstance(data, Sequence) and not hasattr(data, 'dtype'):
-        if not data:
-            raise SaveNormalizationError(
-                'Layer data sequence cannot be empty.'
-            )
-        if hasattr(data[0], 'shape'):
-            return tuple(data)  # list of arrays → multiscale pyramid
-    return (data,)
+    """A tuple of arrays, highest resolution first.
+
+    napari's ``MultiScaleData`` is a sequence of arrays that also has the
+    ``shape`` and ``dtype`` of level 0.
+    """
+    if not isinstance(data, Sequence):
+        return (data,)
+    if not data:
+        raise SaveNormalizationError('Layer data sequence cannot be empty.')
+    if hasattr(data[0], 'shape'):
+        return tuple(data)
+    return (np.asarray(data),)
 
 
 def _normalize_axis_labels(
     axis_labels: Sequence[str] | None,
     ndim: int,
 ) -> tuple[str, ...]:
-    if ndim > len(_DEFAULT_AXES):
+    """Upper-case axis names, with napari's placeholders filled in."""
+    if ndim > len(_AXES):
         raise SaveNormalizationError(
-            f'OME-Zarr layers have at most {len(_DEFAULT_AXES)} axes '
-            f'({"".join(_DEFAULT_AXES)}); this layer has {ndim}.'
+            f'OME-Zarr layers have at most {len(_AXES)} axes '
+            f'({"".join(_AXES)}); this layer has {ndim}.'
         )
-    if axis_labels is None or all(
-        _PLACEHOLDER_AXIS.match(str(label)) for label in axis_labels
-    ):
-        return _DEFAULT_AXES[-ndim:]
+    defaults = _AXES[-ndim:]
+    if axis_labels is None:
+        return defaults
     if len(axis_labels) != ndim:
         raise SaveNormalizationError(
             'axis_labels length must match the saved data ndim.'
         )
-    return tuple(str(label).upper() for label in axis_labels)
+    names = tuple(
+        default if _PLACEHOLDER_AXIS.match(str(label)) else str(label).upper()
+        for label, default in zip(axis_labels, defaults, strict=True)
+    )
+    in_order = names == tuple(a for a in _AXES if a in names)
+    if not in_order or sum(a != 'T' for a in names) < 2:
+        raise SaveNormalizationError(
+            f'Layer axes {tuple(axis_labels)} cannot be written: OME-Zarr '
+            'needs axes named T, Z, Y and X, in that order. Split a '
+            'channel axis into one layer per channel first.'
+        )
+    return names
 
 
 def _normalize_scale(
@@ -269,7 +350,7 @@ def _validate_compatible_layers(specs: list[LayerSaveSpec]) -> None:
     """Validate specs for writing to a single OME-Zarr store.
 
     Image specs are stacked along the C axis at the store root; they must all
-    share axis_labels, scale, units, and resolution level count.
+    share axis_labels, shape, scale, units, and resolution level count.
 
     Labels specs each go to a ``labels/<name>/`` NGFF subgroup when images are
     also present.  In a pure-labels export they are stacked to the root and are
@@ -303,28 +384,31 @@ def _validate_compatible_layers(specs: list[LayerSaveSpec]) -> None:
                     f'{spec.axis_labels} {np.shape(spec.data_levels[0])} vs '
                     f'{first.axis_labels} {shape}.'
                 )
-    names = [s.name for s in labels_specs]
-    if image_specs and len(set(names)) != len(names):
-        raise SaveNormalizationError(f'Labels names must be unique: {names}')
 
 
 def _check_group_compatible(specs: list[LayerSaveSpec]) -> None:
     """Raise SaveNormalizationError if specs cannot be stacked along the C axis."""
-    first = specs[0]
-    for spec in specs[1:]:
-        if spec.axis_labels != first.axis_labels:
+    facts = {
+        'axis_labels': [s.axis_labels for s in specs],
+        'shape': [np.shape(s.data_levels[0]) for s in specs],
+        'scale': [s.scale for s in specs],
+        'units': [s.units for s in specs],
+        'number of resolution levels': [len(s.data_levels) for s in specs],
+    }
+    for what, values in facts.items():
+        if any(value != values[0] for value in values):
             raise SaveNormalizationError(
-                'All layers must share axis_labels to be exported together.'
+                f'All layers must share {what} to be exported together: '
+                f'{values}.'
             )
-        if spec.scale != first.scale:
-            raise SaveNormalizationError(
-                'All layers must share scale to be exported together.'
-            )
-        if spec.units != first.units:
-            raise SaveNormalizationError(
-                'All layers must share units to be exported together.'
-            )
-        if len(spec.data_levels) != len(first.data_levels):
-            raise SaveNormalizationError(
-                'All layers must have the same number of resolution levels.'
-            )
+
+    dtypes = [np.dtype(s.data_levels[0].dtype) for s in specs]
+    common = np.result_type(*dtypes)
+    if common.kind == 'f' and any(
+        d.kind in 'iu' and d.itemsize == 8 for d in dtypes
+    ):
+        # float64 cannot hold every 64-bit integer.
+        raise SaveNormalizationError(
+            'Layers cannot be stacked as channels without changing their '
+            f'values: {[str(d) for d in dtypes]}. Convert them to one dtype.'
+        )
