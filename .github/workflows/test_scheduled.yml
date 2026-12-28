@@ -79,8 +79,9 @@ jobs:
     steps:
       - name: Open, update or close the issue
         run: |
-          number=$(gh issue list --state open --author "app/github-actions" --limit 100 \
-            --json number,title --jq 'map(select(.title == env.TITLE))[0].number // empty')
+          # `gh issue list --author` doesn't find issues opened by the Actions bot
+          number=$(gh api "repos/$GH_REPO/issues?creator=github-actions%5Bbot%5D&state=open&per_page=100" \
+            --jq 'map(select(.title == env.TITLE))[0].number // empty')
           body="Latest failing run: $RUN_URL (updated $(date -u +%F)). This closes itself when the tests pass."
           if [ "$RESULT" = failure ]; then
             if [ -n "$number" ]; then
