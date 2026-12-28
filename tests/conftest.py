@@ -35,7 +35,8 @@ def serve_directory() -> Iterator[Callable[[Path], str]]:
     def _serve(directory: Path) -> str:
         handler = partial(_QuietHandler, directory=str(directory))
         server = ThreadingHTTPServer(('127.0.0.1', 0), handler)
-        Thread(target=server.serve_forever, daemon=True).start()
+        # Shutting down waits for one poll, 0.5 s by default.
+        Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
         servers.append(server)
         return f'http://127.0.0.1:{server.server_port}'
 

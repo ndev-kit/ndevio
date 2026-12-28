@@ -9,18 +9,29 @@ For ReaderPluginManager tests, see test_plugin_manager.py
 For widget tests, see test_plugin_installer_widget.py
 """
 
+from unittest.mock import Mock
+
 
 class TestInstallPlugin:
     """Test install_plugin function."""
 
-    def test_returns_job_id(self):
-        """Test that install_plugin returns a job ID."""
-        from ndevio.bioio_plugins._installer import install_plugin
+    def test_queues_the_plugin_from_pypi(self, monkeypatch):
+        """A fake queue, because a real one would start installing."""
+        from napari_plugin_manager.base_qt_package_installer import (
+            InstallerTools,
+        )
 
-        # This will queue the installation but not actually run it
-        job_id = install_plugin('bioio-imageio')
+        from ndevio.bioio_plugins import _installer
 
-        assert isinstance(job_id, int)
+        queue = Mock()
+        monkeypatch.setattr(_installer, '_installer_queue', queue)
+
+        job_id = _installer.install_plugin('bioio-imageio')
+
+        queue.install.assert_called_once_with(
+            tool=InstallerTools.PYPI, pkgs=['bioio-imageio']
+        )
+        assert job_id == queue.install.return_value
 
 
 class TestVerifyPluginInstalled:
