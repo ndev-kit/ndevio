@@ -54,7 +54,7 @@ contributions:
         '*.mdb', '*.mnc', '*.mng', '*.mod', '*.mov', '*.mp4', '*.mpo', '*.mrc', '*.mrw', '*.msp',
         '*.msr', '*.mtb', '*.mvd2', '*.naf', '*.nd', '*.nd2', '*.ndpi', '*.ndpis', '*.nef', '*.nhdr',
         '*.nii', '*.nii.gz', '*.nrrd', '*.obf', '*.obsep', '*.oib', '*.oif', '*.oir', '*.ome', '*.ome.btf',
-        '*.ome.tf2', '*.ome.tf8', '*.ome.tif', '*.ome.tiff', '*.ome.xml', '*.par', '*.pbm', '*.pcoraw', '*.pcx', '*.pdf',
+        '*.ome.tf2', '*.ome.tf8', '*.ome.tif', '*.ome.tiff', '*.ome.xml', '*.ozx', '*.par', '*.pbm', '*.pcoraw', '*.pcx', '*.pdf',
         '*.pds', '*.pgm', '*.pic', '*.pict', '*.png', '*.pnl', '*.ppm', '*.pr3', '*.ps', '*.psd',
         '*.qptiff', '*.r3d', '*.raw', '*.rcpnl', '*.rec', '*.scn', '*.sdt', '*.seq', '*.sif', '*.sld',
         '*.sldy', '*.sm2', '*.sm3', '*.spc', '*.spe', '*.spi', '*.spider', '*.stk', '*.stp', '*.svs',
@@ -65,7 +65,7 @@ contributions:
   writers:
     - command: ndevio.write_ome_zarr
       layer_types: ['image*', 'labels*']
-      filename_extensions: ['.ome.zarr', '.zarr']
+      filename_extensions: ['.ome.zarr', '.zarr', '.ozx']
       display_name: OME-Zarr (image and labels)
   configurations:
     reader:

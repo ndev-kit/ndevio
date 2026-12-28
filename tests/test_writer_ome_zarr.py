@@ -7,6 +7,7 @@ round trip is the contract.
 from __future__ import annotations
 
 import json
+import zipfile
 
 import numpy as np
 import pytest
@@ -562,3 +563,62 @@ class TestNapariReopened:
         )
         labels.data_setitem((np.array([1]), np.array([0]), np.array([0])), 7)
         assert labels.data[1, 0, 0] == 7
+
+
+class TestOzx:
+    """``.ozx``: the same store in one zip file (NGFF RFC-9)."""
+
+    def test_image_and_labels_round_trip(self, tmp_path, stack, mask):
+        path = tmp_path / 'a.ozx'
+        write_layers_to_ome_zarr(
+            str(path),
+            [
+                _image([stack, stack[:, ::2, ::2]], 'DAPI', colormap='blue'),
+                _labels(mask, 'nuclei'),
+            ],
+        )
+        assert path.is_file()
+        image, labels = nImage(path).get_layer_data_tuples()
+        assert image[1]['colormap'] == '#0000ff'
+        assert image[1]['scale'] == (2.0, 0.5, 0.5)
+        np.testing.assert_array_equal(_level0(image[0]), stack)
+        assert labels[2] == 'labels'
+        np.testing.assert_array_equal(_level0(labels[0]), mask)
+
+    def test_zip_layout_follows_rfc_9(self, tmp_path, stack, mask):
+        path = tmp_path / 'a.ozx'
+        write_layers_to_ome_zarr(
+            str(path), [_image(stack, 'DAPI'), _labels(mask, 'nuclei')]
+        )
+        with zipfile.ZipFile(path) as archive:
+            infos = archive.infolist()
+            comment = json.loads(archive.comment)
+        names = [info.filename for info in infos]
+        metadata = [n for n in names if n.endswith('zarr.json')]
+        assert names[0] == 'zarr.json'
+        assert names[: len(metadata)] == metadata
+        depths = [n.count('/') for n in metadata]
+        assert depths == sorted(depths)
+        assert {info.compress_type for info in infos} == {zipfile.ZIP_STORED}
+        assert comment['ome']['version'] == '0.5'
+        assert comment['ome']['zipFile']['centralDirectory']['jsonFirst']
+
+    def test_replaces_only_a_file(self, tmp_path, stack):
+        path = tmp_path / 'a.ozx'
+        path.write_bytes(b'old')
+        write_layers_to_ome_zarr(str(path), [_image(stack, 'DAPI')])
+        assert list(nImage(path).channel_names) == ['DAPI']
+
+        folder = tmp_path / 'b.ozx'
+        folder.mkdir()
+        with pytest.raises(FileExistsError):
+            write_layers_to_ome_zarr(str(folder), [_image(stack, 'DAPI')])
+
+    def test_napari_offers_it(self):
+        from npe2 import PluginManifest
+
+        manifest = PluginManifest.from_distribution('ndevio')
+        reader = manifest.contributions.readers[0]
+        writer = manifest.contributions.writers[0]
+        assert '*.ozx' in reader.filename_patterns
+        assert '.ozx' in writer.filename_extensions

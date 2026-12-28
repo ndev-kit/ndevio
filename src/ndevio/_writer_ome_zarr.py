@@ -29,9 +29,11 @@ writes the same layout.
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import uuid
+import zipfile
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -60,9 +62,10 @@ def write_layers_to_ome_zarr(
     Parameters
     ----------
     path : str
-        Where to write the store (``.ome.zarr``), on a local disk.  A Zarr
-        store that is already there is replaced, once the new one is
-        complete; anything else there raises ``FileExistsError``.
+        Where to write the store, on a local disk: a folder
+        (``.ome.zarr``), or one zip file (``.ozx``).  A store that is
+        already there is replaced, once the new one is complete; anything
+        else there raises ``FileExistsError``.
     layer_data : list of (data, attributes, layer_type)
         napari's FullLayerData tuples, as napari hands them to a writer or
         as ``Layer.as_layer_data_tuple()`` returns them.  Image layers must
@@ -100,6 +103,8 @@ def _write_and_replace(path: Path, specs: list[LayerSaveSpec]) -> None:
     new, old = staging / 'new', staging / 'old'
     try:
         _write_specs(str(new), specs, image_name=path.stem)
+        if _is_ozx(path):
+            new = _zip_store(new, staging / 'new.ozx')
         if path.exists():
             path.rename(old)
         try:
@@ -112,8 +117,41 @@ def _write_and_replace(path: Path, specs: list[LayerSaveSpec]) -> None:
         shutil.rmtree(staging, ignore_errors=True)
 
 
+def _is_ozx(path: Path) -> bool:
+    return path.suffix.lower() == '.ozx'
+
+
+def _zip_store(store: Path, target: Path) -> Path:
+    """Zip a finished store as NGFF's RFC-9 asks, and return *target*.
+
+    Metadata first (the root's, then by depth) and no zip compression, as
+    the chunks are compressed already.  bioio-ome-zarr's writer makes
+    ``.ozx`` files too, but cannot put labels in them.
+    """
+    files = [
+        f.relative_to(store).as_posix()
+        for f in store.rglob('*')
+        if f.is_file()
+    ]
+    files.sort(key=lambda f: (not f.endswith('zarr.json'), f.count('/'), f))
+    with zipfile.ZipFile(target, 'w', zipfile.ZIP_STORED) as archive:
+        for file in files:
+            archive.write(store / file, file)
+        archive.comment = json.dumps(
+            {
+                'ome': {
+                    'version': NGFF_VERSION,
+                    'zipFile': {'centralDirectory': {'jsonFirst': True}},
+                }
+            }
+        ).encode()
+    return target
+
+
 def _is_zarr(path: Path) -> bool:
     """Whether *path* is a Zarr store (or an empty folder)."""
+    if _is_ozx(path):
+        return path.is_file()
     return path.is_dir() and (
         any((path / f).exists() for f in ('zarr.json', '.zgroup', '.zarray'))
         or not any(path.iterdir())
