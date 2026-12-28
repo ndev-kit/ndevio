@@ -1,0 +1,99 @@
+# Test main every day against the newest releases of everything, and against
+# napari pre-releases. Opens one issue when it fails and closes it on recovery.
+name: scheduled tests
+
+on:
+  schedule:
+    - cron: "23 9 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/test_scheduled.yml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.deps }} ${{ matrix.platform }}
+    if: github.repository == 'ndev-kit/ndevio' || github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        deps: [releases, napari-pre]
+        platform: [ubuntu-latest, windows-latest]
+        include:
+          - deps: releases
+            platform: macos-latest
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.13"
+          activate-environment: true
+
+      - uses: pyvista/setup-headless-display-action@10e6efb97af3cd1523828f0e22c39f0e4567f3e4 # v5.2.0
+        with:
+          qt: true
+          wm: herbstluftwm
+
+      - name: Install newest releases
+        if: matrix.deps == 'releases'
+        run: uv pip install -e . --group dev
+
+      # A `>=X.YrcN` specifier is not enough: uv still prefers a stable release
+      - name: Install with napari pre-releases
+        if: matrix.deps == 'napari-pre'
+        run: uv pip install -e . --group dev --prerelease-package napari=allow --prerelease-package npe2=allow
+
+      - name: List versions
+        run: uv pip list
+
+      - name: Test, including sample data downloads
+        run: pytest -v --color=yes
+
+  report:
+    needs: test
+    if: always() && github.event_name == 'schedule' && github.repository == 'ndev-kit/ndevio'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # keep the schedule enabled
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RESULT: ${{ needs.test.result }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      TITLE: "[test-bot] scheduled tests are failing"
+    steps:
+      - name: Open, update or close the issue
+        run: |
+          number=$(gh issue list --state open --author "app/github-actions" --limit 100 \
+            --json number,title --jq 'map(select(.title == env.TITLE))[0].number // empty')
+          body="Latest failing run: $RUN_URL (updated $(date -u +%F)). This closes itself when the tests pass."
+          if [ "$RESULT" = failure ]; then
+            if [ -n "$number" ]; then
+              gh issue edit "$number" --body "$body"
+            else
+              gh issue create --title "$TITLE" --body "$body"
+            fi
+          elif [ "$RESULT" = success ] && [ -n "$number" ]; then
+            gh issue close "$number" --comment "Passing again: $RUN_URL"
+          fi
+
+      # GitHub disables schedules after 60 days without repository activity;
+      # re-enabling the workflow resets that clock
+      - name: Keep the schedule enabled
+        if: always()
+        run: gh api -X PUT "repos/$GH_REPO/actions/workflows/test_scheduled.yml/enable"
