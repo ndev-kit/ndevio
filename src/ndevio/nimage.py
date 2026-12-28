@@ -294,9 +294,14 @@ class nImage(BioImage):
         pixel) are opened as ordinary stacks instead, with ``S`` moved in
         front of ``Y`` and ``X`` so it becomes a slider.
 
+        Only the size counts, not where ``S`` is: planar RGB files store it
+        first.  Uses metadata only, no data load.
+
         """
-        ref = self.reference_xarray
-        return SAMPLES_DIM in ref.dims and ref.sizes[SAMPLES_DIM] in RGB_SIZES
+        return (
+            SAMPLES_DIM in self.dims.order
+            and getattr(self.dims, SAMPLES_DIM) in RGB_SIZES
+        )
 
     @property
     def path_stem(self) -> str:
