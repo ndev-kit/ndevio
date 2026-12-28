@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 def _as_saveable_labels(data: np.ndarray) -> np.ndarray:
     """Convert labels to the first OME-TIFF dtype that holds every id."""
     low, high = int(data.min()), int(data.max())
-    for dtype in (np.int16, np.int32, np.uint32):
+    for dtype in (np.uint16, np.int32, np.uint32):
         info = np.iinfo(dtype)
         if info.min <= low and high <= info.max:
             return data.astype(dtype)

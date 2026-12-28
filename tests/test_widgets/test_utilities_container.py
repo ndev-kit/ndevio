@@ -184,8 +184,8 @@ def test_save_labels_keeps_large_ids(
 @pytest.mark.parametrize(
     ('max_id', 'expected'),
     [
-        (2**15 - 1, np.int16),
-        (2**15, np.int32),
+        (2**16 - 1, np.uint16),
+        (2**16, np.int32),
         (2**31 - 1, np.int32),
         (2**31, np.uint32),
         (2**32 - 1, np.uint32),
