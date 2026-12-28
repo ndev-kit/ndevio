@@ -47,7 +47,8 @@ jobs:
         include:
           - platform: windows-latest
             python-version: "3.13"
-          - platform: macos-latest
+          # a release can't wait for a macOS runner, so tags repeat ubuntu, which adds no job
+          - platform: ${{ startsWith(github.ref, 'refs/tags/v') && 'ubuntu-latest' || 'macos-latest' }}
             python-version: "3.13"
 
     steps:
@@ -88,8 +89,7 @@ jobs:
       - uses: hynek/build-and-inspect-python-package@67230f7b8410ae0052b39c1efc89d89fff43ff10 # v3.0.2
 
   deploy:
-    # not "test": macOS often gets no runner, so check that main is green first
-    needs: [lint, build-and-inspect-package]
+    needs: [lint, test, build-and-inspect-package]
     runs-on: ubuntu-latest
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     permissions:
