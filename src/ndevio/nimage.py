@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 from bioio import BioImage
 
 from .bioio_plugins._manager import raise_unsupported_with_suggestions
+from .utils._channel_display import display_from_ome, display_from_omero
 from .utils._layer_metadata import LayerMetadata, build_layer_metadata
 from .utils._layer_utils import (
     build_layer_tuple,
@@ -331,6 +332,16 @@ class nImage(BioImage):
         return Path(self.path).stem
 
     @property
+    def _layer_channel_names(self) -> list[str]:
+        """One name per channel, even when the reader gives too few.
+
+        An OME-Zarr store with no ``omero`` block gives one name for any
+        number of channels.  Missing names become the channel index.
+        """
+        names = list(self.channel_names or [])[: self.dims.C]
+        return names + [str(i) for i in range(len(names), self.dims.C)]
+
+    @property
     def layer_names(self) -> list[str]:
         """Per-channel layer names for napari.
 
@@ -366,8 +377,8 @@ class nImage(BioImage):
         if self.is_rgb:
             return [base_name]
 
-        # Use BioImage channel_names — metadata only, no data load
-        channel_names = self.channel_names
+        # Metadata only, no data load
+        channel_names = self._layer_channel_names
 
         # Single channel (C=1 is squeezed out of layer_data)
         if self.dims.C == 1:
@@ -467,6 +478,16 @@ class nImage(BioImage):
         """
         return self._resolved_metadata.metadata
 
+    @property
+    def _channel_display(self) -> tuple[dict, ...]:
+        """Per channel, the colour, contrast and visibility the file states."""
+        metadata = self._resolved_metadata.metadata
+        # Only OME-Zarr readers give a zarr group's metadata, with attributes.
+        attrs = getattr(metadata['raw_image_metadata'], 'attributes', None)
+        return display_from_omero(attrs, self.dtype) or display_from_ome(
+            metadata.get('ome_metadata'), self.current_scene_index
+        )
+
     def get_layer_data_tuples(
         self,
         layer_type: str | None = None,
@@ -493,7 +514,8 @@ class nImage(BioImage):
         channel_kwargs : dict[str, dict], optional
             Per-channel napari kwargs overrides.
             e.g., {"DAPI": {"colormap": "blue", "contrast_limits": (0, 1000)}}
-            These override the automatically generated metadata.
+            These override the automatically generated metadata and the
+            colours, contrast limits and visibility stored in the file.
 
         Returns
         -------
@@ -548,22 +570,24 @@ class nImage(BioImage):
                 )
             ]
 
+        display = self._channel_display
         channel_dim = 'C'
 
         # Single channel (no C dimension to split)
         if channel_dim not in ref.dims:
-            channel_name = self.channel_names[0]
+            channel_name = self._layer_channel_names[0]
             effective_type = resolve_layer_type(
                 global_override=layer_type,
                 channel_types=channel_types,
                 channel_name=channel_name or '',
                 path_stem=self.path_stem,
             )
-            extra_kwargs = (
-                channel_kwargs.get(channel_name)
-                if channel_kwargs and channel_name
-                else None
-            )
+            extra_kwargs = {
+                **(
+                    display[0] if display and effective_type == 'image' else {}
+                ),
+                **(channel_kwargs or {}).get(channel_name, {}),
+            }
             return [
                 build_layer_tuple(
                     data,
@@ -578,7 +602,7 @@ class nImage(BioImage):
             ]
 
         # Multichannel - split into separate layers
-        channel_names = self.channel_names
+        channel_names = self._layer_channel_names
         channel_axis = ref.dims.index(channel_dim)
         total_channels = ref.shape[channel_axis]
 
@@ -597,9 +621,14 @@ class nImage(BioImage):
             slices[channel_axis] = i
             channel_data = [arr[tuple(slices)] for arr in data]
 
-            extra_kwargs = (
-                channel_kwargs.get(channel_name) if channel_kwargs else None
-            )
+            extra_kwargs = {
+                **(
+                    display[i]
+                    if i < len(display) and effective_type == 'image'
+                    else {}
+                ),
+                **(channel_kwargs or {}).get(channel_name, {}),
+            }
 
             tuples.append(
                 build_layer_tuple(
