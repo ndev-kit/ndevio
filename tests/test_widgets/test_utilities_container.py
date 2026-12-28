@@ -5,7 +5,10 @@ import numpy as np
 import pytest
 
 from ndevio import nImage
-from ndevio.widgets._utilities_container import UtilitiesContainer
+from ndevio.widgets._utilities_container import (
+    UtilitiesContainer,
+    _as_saveable_labels,
+)
 
 image_2d = np.asarray([[0, 0, 1, 1], [0, 0, 1, 1], [2, 2, 1, 1], [2, 2, 1, 1]])
 shapes_2d = np.array([[0.25, 0.25], [0.25, 2.75], [2.75, 2.75], [2.75, 0.25]])
@@ -152,6 +155,115 @@ def test_save_multi_layer(
     assert expected_save_loc.exists()
     saved_img = nImage(expected_save_loc)
     assert saved_img.shape[1] == 2  # two channels (C dimension is index 1)
+
+
+def _save_only_layer(viewer, save_directory: Path) -> UtilitiesContainer:
+    """Start saving the viewer's only layer from the widget."""
+    viewer.layers.selection.active = viewer.layers[0]
+    container = UtilitiesContainer(viewer)
+    container._save_directory.value = save_directory
+    container._save_name.value = 'test'
+    container.save_layers_as_ome_tiff()
+    return container
+
+
+def test_save_labels_keeps_large_ids(
+    qtbot, make_napari_viewer, tmp_path: Path
+):
+    labels = np.array([[0, 1], [32768, 65535]])
+    viewer = make_napari_viewer()
+    viewer.add_labels(labels)
+
+    container = _save_only_layer(viewer, tmp_path)
+    qtbot.waitUntil(lambda: 'Saved' in container._results.value, timeout=60000)
+
+    saved = nImage(tmp_path / 'Labels' / 'test.tiff')
+    np.testing.assert_array_equal(saved.data.squeeze(), labels)
+
+
+@pytest.mark.parametrize(
+    ('max_id', 'expected'),
+    [
+        (2**15 - 1, np.int16),
+        (2**15, np.int32),
+        (2**31 - 1, np.int32),
+        (2**31, np.uint32),
+        (2**32 - 1, np.uint32),
+    ],
+)
+def test_as_saveable_labels_picks_a_dtype_that_fits(max_id, expected):
+    labels = np.array([0, max_id], dtype=np.uint64)
+
+    saveable = _as_saveable_labels(labels)
+
+    assert saveable.dtype == expected
+    np.testing.assert_array_equal(saveable, labels)
+
+
+def test_as_saveable_labels_refuses_ids_that_do_not_fit():
+    with pytest.raises(ValueError, match='too large'):
+        _as_saveable_labels(np.array([0, 2**32], dtype=np.uint64))
+
+
+def test_save_multiscale_layer_at_full_resolution(
+    qtbot, make_napari_viewer, tmp_path: Path
+):
+    full = np.arange(64 * 64, dtype=np.uint16).reshape(64, 64)
+    viewer = make_napari_viewer()
+    viewer.add_image([full, full[::2, ::2]], multiscale=True)
+
+    container = _save_only_layer(viewer, tmp_path)
+    qtbot.waitUntil(lambda: 'Saved' in container._results.value, timeout=60000)
+
+    saved = nImage(tmp_path / 'Image' / 'test.tiff')
+    np.testing.assert_array_equal(saved.data.squeeze(), full)
+
+
+def test_save_rgb_layer_is_refused(make_napari_viewer, tmp_path: Path):
+    viewer = make_napari_viewer()
+    viewer.add_image(np.zeros((8, 8, 3), dtype=np.uint8), rgb=True, name='pic')
+
+    container = _save_only_layer(viewer, tmp_path)
+
+    assert 'Not saved' in container._results.value
+    assert 'pic' in container._results.value
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize('kind', ['layers', 'scenes'])
+def test_failed_save_is_not_reported_as_saved(
+    qtbot,
+    make_napari_viewer,
+    monkeypatch,
+    resources_dir: Path,
+    tmp_path: Path,
+    kind,
+):
+    def fail(*args, **kwargs):
+        raise OSError('disk full')
+
+    monkeypatch.setattr('bioio.writers.OmeTiffWriter.save', fail)
+
+    # napari re-raises the worker's error so that it shows a notification
+    with qtbot.capture_exceptions() as exceptions:
+        if kind == 'layers':
+            viewer = make_napari_viewer()
+            viewer.add_image(np.zeros((8, 8)))
+            container = _save_only_layer(viewer, tmp_path)
+            worker = container._layer_save_worker
+        else:
+            container = UtilitiesContainer()
+            container._files.value = resources_dir / 'cells3d2ch_legacy.tiff'
+            container._save_directory.value = tmp_path
+            container.save_scenes_ome_tiff()
+            worker = container._scene_worker
+        qtbot.waitUntil(
+            lambda: bool(exceptions) and not worker.is_running, timeout=60000
+        )
+        qtbot.wait(50)  # let every queued signal reach the widget
+
+    assert 'disk full' in container._results.value
+    assert 'Saved' not in container._results.value
 
 
 @pytest.fixture
