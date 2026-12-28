@@ -3,8 +3,6 @@
 Public API
 ----------
 write_layers_to_ome_zarr  -- napari writer; accepts FullLayerData tuples.
-write_file_to_ome_zarr    -- convert a single source file to OME-Zarr.
-write_files_to_ome_zarr   -- batch-convert multiple source files to OME-Zarr.
 
 What is written, so that :class:`ndevio.nImage` reads back the same layers:
 
@@ -26,14 +24,13 @@ When only labels layers are saved there is no image to put them under, so
 they are stacked as the root image and an ``ndevio`` attribute records
 that they are labels.
 
-Large files are written chunk by chunk through dask; for converting very
-large files without napari layers in between, bioio-conversion
-(https://github.com/bioio-devs/bioio-conversion) writes the same layout.
+Data is written chunk by chunk through dask.  To convert files, use
+bioio-conversion (https://github.com/bioio-devs/bioio-conversion), which
+writes the same layout.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -80,58 +77,6 @@ def write_layers_to_ome_zarr(
     specs = normalize_layer_data(layer_data)
     _write_specs(str(path), specs)
     return [str(path)]
-
-
-def write_file_to_ome_zarr(
-    source: str | Path,
-    destination: str | Path,
-    *,
-    scene: int | str = 0,
-    layer_type: str | None = None,
-) -> list[str]:
-    """Convert one scene of a file that ndevio can read to OME-Zarr.
-
-    The file is read as napari layers would be (channel names, colours,
-    the labels of an OME-Zarr source) and written with
-    :func:`write_layers_to_ome_zarr`, so the result opens as the same
-    layers.  Multiscale sources keep their number of levels.
-    """
-    from .nimage import nImage
-
-    image = nImage(source)
-    image.set_scene(scene)
-    layer_data = [
-        (data, {**attrs, 'name': _short_name(attrs['name'])}, kind)
-        for data, attrs, kind in image.get_layer_data_tuples(
-            layer_type=layer_type
-        )
-    ]
-    return write_layers_to_ome_zarr(str(destination), layer_data)
-
-
-def write_files_to_ome_zarr(
-    sources: Iterable[str | Path],
-    destination_directory: str | Path,
-    *,
-    scene: int | str = 0,
-    layer_type: str | None = None,
-) -> list[str]:
-    """Convert several files to ``<stem>.ome.zarr`` in one folder."""
-    destination_root = Path(destination_directory)
-    destination_root.mkdir(parents=True, exist_ok=True)
-
-    written: list[str] = []
-    for source in sources:
-        source_path = Path(source)
-        destination = (
-            destination_root / f'{_output_stem(source_path)}.ome.zarr'
-        )
-        written.extend(
-            write_file_to_ome_zarr(
-                source_path, destination, scene=scene, layer_type=layer_type
-            )
-        )
-    return written
 
 
 # --- the store ------------------------------------------------------------
@@ -262,20 +207,6 @@ def _lazy(level: Any) -> Any:
     if not hasattr(level, 'shape'):
         level = np.asarray(level)
     return da.from_array(level, chunks='auto')
-
-
-def _short_name(layer_name: str) -> str:
-    """``'DAPI :: cells.ome'`` -> ``'DAPI'``: the channel, not the file."""
-    return layer_name.split(' :: ')[0]
-
-
-def _output_stem(source: Path) -> str:
-    """Return a clean output filename stem, stripping known suffixes."""
-    name = source.name
-    for suffix in ('.ome.zarr', '.zarr', '.ome.tiff', '.ome.tif'):
-        if name.endswith(suffix):
-            return name[: -len(suffix)]
-    return source.stem
 
 
 def _axis_type(axis_name: str) -> str:

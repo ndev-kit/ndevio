@@ -7,19 +7,13 @@ round trip is the contract.
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import numpy as np
 import pytest
 
 zarr = pytest.importorskip('zarr')
 
-from ndevio import (  # noqa: E402
-    nImage,
-    write_file_to_ome_zarr,
-    write_files_to_ome_zarr,
-    write_layers_to_ome_zarr,
-)
+from ndevio import nImage, write_layers_to_ome_zarr  # noqa: E402
 from ndevio._save_normalize import SaveNormalizationError  # noqa: E402
 
 UM = 'micrometer'
@@ -321,47 +315,3 @@ def test_viewer_save_and_reopen(make_napari_viewer, tmp_path, stack, mask):
     assert tuple(image.contrast_limits) == (50, 1500)
     assert labels.name.startswith('nuclei')
     np.testing.assert_array_equal(np.asarray(labels.data), painted.data)
-
-
-class TestFiles:
-    def test_tiff_converts_with_names_and_scale(self, resources_dir, tmp_path):
-        source = resources_dir / 'cells3d2ch_legacy.tiff'
-        destination = tmp_path / 'converted.ome.zarr'
-        assert write_file_to_ome_zarr(source, destination) == [
-            str(destination)
-        ]
-        before, after = nImage(source), nImage(destination)
-        assert list(after.channel_names) == list(before.channel_names)
-        assert after.layer_scale == before.layer_scale
-        assert after.reference_xarray.shape == before.reference_xarray.shape
-
-    def test_ome_zarr_source_keeps_its_labels(self, tmp_path, stack, mask):
-        source = tmp_path / 'source.ome.zarr'
-        write_layers_to_ome_zarr(
-            str(source), [_image(stack, 'DAPI'), _labels(mask, 'nuclei')]
-        )
-        destination = tmp_path / 'copy.ome.zarr'
-        write_file_to_ome_zarr(source, destination)
-        assert _kinds(destination) == ['image', 'labels']
-        names = [
-            kw['name'].split(' :: ')[0]
-            for _, kw, _ in nImage(destination).get_layer_data_tuples()
-        ]
-        assert names == ['DAPI', 'nuclei']
-
-    def test_batch(self, resources_dir, tmp_path):
-        sources = [
-            resources_dir / 'cells3d2ch_legacy.tiff',
-            resources_dir / 'dimension_handling_zyx_V3.zarr',
-        ]
-        out = tmp_path / 'out'
-        written = write_files_to_ome_zarr(sources, out)
-        assert written == [
-            str(out / 'cells3d2ch_legacy.ome.zarr'),
-            str(out / 'dimension_handling_zyx_V3.ome.zarr'),
-        ]
-        source_zarr = nImage(sources[1])
-        saved_zarr = nImage(Path(written[1]))
-        assert len(saved_zarr.resolution_levels) == len(
-            source_zarr.resolution_levels
-        )
