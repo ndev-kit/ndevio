@@ -70,7 +70,8 @@ def build_layer_metadata(
         colour and every other dim is an axis, a Channel dim included (an
         RGB layer is not split by channel).  Otherwise the Channel dim is
         excluded, because each channel becomes its own layer, and a Samples
-        dim that is still present is an ordinary axis.
+        dim that is still present is an ordinary axis.  Either one is left
+        unnamed when it stays as an axis.
 
     Returns
     -------
@@ -80,11 +81,17 @@ def build_layer_metadata(
         rather than raising.
     """
     excluded = _SAMPLES_DIM if rgb else _CHANNEL_DIM
-    axis_labels = tuple(str(d) for d in dims if d != excluded)
+    axes = tuple(str(d) for d in dims if d != excluded)
+    # A Channel or Samples dim left as a slider is often a reader's guess, so
+    # give it napari's default name (its negative index) instead.
+    axis_labels = tuple(
+        str(i - len(axes)) if d in (_CHANNEL_DIM, _SAMPLES_DIM) else d
+        for i, d in enumerate(axes)
+    )
     return LayerMetadata(
         axis_labels=axis_labels,
-        scale=_resolve_scale(image, axis_labels),
-        units=_resolve_units(image, axis_labels),
+        scale=_resolve_scale(image, axes),
+        units=_resolve_units(image, axes),
         metadata=_resolve_metadata(image),
     )
 

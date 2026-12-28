@@ -1059,7 +1059,7 @@ class TestSamplesDim:
 
         img = nImage(path)
         assert img.is_rgb
-        assert len(img.layer_axis_labels) == 3
+        assert img.layer_axis_labels == ('-3', 'Y', 'X')
 
         (layer,) = self._layers(path)
         assert layer.rgb
@@ -1109,7 +1109,7 @@ class TestSamplesDim:
         img = nImage(path)
         assert 'S' in img.dims.order
         assert not img.is_rgb
-        assert img.layer_axis_labels == ('S', 'Y', 'X')
+        assert img.layer_axis_labels == ('-3', 'Y', 'X')
         assert len(img.layer_names) == 3
 
         layers = self._layers(path)

@@ -114,12 +114,12 @@ class TestAxisLabels:
 
     def test_rgb_excludes_samples_and_keeps_channel(self, image):
         meta = build_layer_metadata(image, DIMS_WITH_SAMPLES, rgb=True)
-        assert meta.axis_labels == ('T', 'C', 'Z', 'Y', 'X')
+        assert meta.axis_labels == ('T', '-4', 'Z', 'Y', 'X')
         assert len(meta.scale) == len(meta.units) == 5
 
     def test_samples_that_are_not_rgb_stay_an_axis(self, image):
         meta = build_layer_metadata(image, ('C', 'S', 'Y', 'X'))
-        assert meta.axis_labels == ('S', 'Y', 'X')
+        assert meta.axis_labels == ('-3', 'Y', 'X')
         assert meta.scale == (1.0, 0.2, 0.2)
 
     def test_preserves_dims_order(self, image):
