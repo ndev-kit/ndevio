@@ -1,5 +1,6 @@
-# Test main every day against the newest releases of everything, and against
-# napari pre-releases. Opens one issue when it fails and closes it on recovery.
+# Test main every day against the newest release of everything, or napari's
+# pre-release when that is newer. Opens one issue when it fails and closes it on
+# recovery.
 name: scheduled tests
 
 on:
@@ -19,18 +20,14 @@ permissions:
 
 jobs:
   test:
-    name: ${{ matrix.deps }} ${{ matrix.platform }}
+    name: ${{ matrix.platform }}
     if: github.repository == 'ndev-kit/ndevio' || github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.platform }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        deps: [releases, napari-pre]
-        platform: [ubuntu-latest, windows-latest]
-        include:
-          - deps: releases
-            platform: macos-latest
+        platform: [ubuntu-latest, windows-latest, macos-latest]
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -47,14 +44,9 @@ jobs:
           qt: true
           wm: herbstluftwm
 
-      - name: Install newest releases
-        if: matrix.deps == 'releases'
-        run: uv pip install -e . --group dev
-
       # A `>=X.YrcN` specifier is not enough: uv still prefers a stable release
-      - name: Install with napari pre-releases
-        if: matrix.deps == 'napari-pre'
-        run: uv pip install -e . --group dev --prerelease-package napari=allow --prerelease-package npe2=allow
+      - name: Install, allowing napari pre-releases
+        run: uv pip install -e . --group dev --prerelease-package napari=allow
 
       - name: List versions
         run: uv pip list
