@@ -14,7 +14,7 @@ cd ndevio
 pip install -e . --group dev
 ```
 
-This includes pytest, pytest-cov, pytest-qt, tox-uv, napari, and pyqt6.
+This includes pytest, pytest-cov, pytest-qt, napari, and pyqt6.
 
 Run tests with:
 
