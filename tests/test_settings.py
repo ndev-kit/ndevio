@@ -8,17 +8,23 @@ ndevio's user-configurable settings are declared in ``napari.yaml`` under
 * ``ndevio._settings.get_ndevio_settings`` returns napari's settings when
   available and falls back to the manifest defaults otherwise,
 * napari's ``plugin_settings`` pytest fixture drives the real manifest
-  end-to-end (napari >= 0.9.0).
+  end-to-end (napari >= 0.9.0, skipped on older ones).
 """
 
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from napari import settings as napari_settings
 
 from ndevio._settings import get_ndevio_settings
 
 MANIFEST = Path(__file__).parent.parent / 'src' / 'ndevio' / 'napari.yaml'
+
+needs_plugin_settings = pytest.mark.skipif(
+    not hasattr(napari_settings, 'get_plugin_settings'),
+    reason='plugin settings need napari >= 0.9.0',
+)
 
 
 @pytest.fixture
@@ -136,12 +142,12 @@ def test_get_ndevio_settings_falls_back_when_feature_missing(monkeypatch):
     assert settings.reader.max_in_mem_gb == 8.0
 
 
+@needs_plugin_settings
 def test_plugin_settings_fixture_end_to_end(plugin_settings, npe2pm):
     """End-to-end via napari's `plugin_settings` fixture + the real manifest.
 
     Requires napari >= 0.9.0, which ships the `plugin_settings` pytest
-    fixture; on older napari the fixture simply doesn't exist and the test
-    errors at setup (it is not silently skipped).
+    fixture.
     """
     # register ndevio's *real* manifest, loaded from its file, scoped to this
     # test by the npe2pm fixture
@@ -169,6 +175,7 @@ def test_plugin_settings_fixture_end_to_end(plugin_settings, npe2pm):
         assert not isinstance(get_ndevio_settings(), SimpleNamespace)
 
 
+@needs_plugin_settings
 def test_plugin_settings_from_installed_package(plugin_settings, npe2pm):
     """Same end-to-end, but register ndevio from its installed distribution.
 
