@@ -1,7 +1,7 @@
 # https://docs.github.com/en/code-security/dependabot/dependabot-version-updates/configuring-dependabot-version-updates
 version: 2
 updates:
-  # Python dependencies are unpinned; test_scheduled.yml tests new releases
+  # Python dependencies are unpinned; cron.yml tests new releases
   - package-ecosystem: github-actions
     directory: "/"
     schedule:

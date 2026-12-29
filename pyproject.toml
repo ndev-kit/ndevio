@@ -46,18 +46,18 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Allow easily installation with the full, default napari installation
-# (including Qt backend) using ndevio[all].
-all = ["napari[all]"]
+# napari with its default Qt backend and optional packages, except numba
+all = ["napari[qt,optional-base,bermuda]"]
 
 [dependency-groups]
 dev = [
     "pytest",  # https://docs.pytest.org/en/latest/contents.html
     "pytest-cov",  # https://pytest-cov.readthedocs.io/en/latest/
     "pytest-qt",  # https://pytest-qt.readthedocs.io/en/latest/
-    "napari[all]>=0.9.0rc0",  # for testing plugin settings
+    "napari[qt,optional-base,bermuda]>=0.9.0rc0",  # for testing plugin settings
     "npe2>=0.9.0rc0",  # for testing plugin settings
     "bioio-czi",  # Include an additional priority reader for development/testing
+    "prek",  # runs the pre-commit hooks
 ]
 
 [project.entry-points."napari.manifest"]
