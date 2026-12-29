@@ -1,44 +1,8 @@
 # Contributing to ndevio
 
-Thank you for your interest in contributing to ndevio! This document provides guidelines for development and contributions.
+Start with the [ndev-kit contributing guide](https://github.com/ndev-kit/.github/blob/main/CONTRIBUTING.md), which covers setup, tests, pull requests and AI use. This page only covers what is specific to ndevio.
 
-## Development Setup
-
-### Using pip
-
-For development, clone the repository and install with the dev dependency group:
-
-```bash
-git clone https://github.com/ndev-kit/ndevio.git
-cd ndevio
-pip install -e . --group dev
-```
-
-This includes pytest, pytest-cov, pytest-qt, napari, and pyqt6.
-
-Run tests with:
-
-```bash
-pytest -v --cov=ndevio --cov-report=html
-```
-
-### Using Pixi
-
-You can use [Pixi](https://pixi.sh) for reproducible development environments:
-
-```bash
-git clone https://github.com/ndev-kit/ndevio.git
-cd ndevio
-pixi install -e dev
-pixi run -e dev test
-```
-
-Or activate the environment and run commands directly:
-
-```bash
-pixi shell -e dev
-pytest -v
-```
+Tests that download sample data are marked `network`. To skip them, run `pytest -m "not network"`.
 
 ## Code Architecture
 
