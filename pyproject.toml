@@ -28,36 +28,39 @@ requires-python = ">=3.11"
 # or any other Qt bindings directly (e.g. PyQt5, PySide2).
 # See best practices: https://napari.org/stable/plugins/building_a_plugin/best_practices.html
 dependencies = [
-    "napari",
+    "napari>=0.5.4",
     "nbatch>=0.0.4",
-    "natsort",
-    "magicgui",
-    "magic-class",
-    "xarray",
-    "bioio-base",
+    "natsort>=8.2",
+    "magicgui>=0.8.3",
+    "magic-class>=0.7.16",
+    "xarray>=2024.1",
+    "bioio-base>=3.2.0",
     "bioio>=3.2.0",  # migrates writers to plugins
-    "bioio-ome-zarr>=3",  # Pin to v3.x for zarr 3.x compatibility
+    "bioio-ome-zarr>=3.8",  # older ones can't read any store with bioio 4
     "bioio-ome-tiff>=1.2.0",  # minimum for migrated writer
-    "bioio-tifffile",  # a backup tifffile reader with better performance than imageio
-    "bioio-imageio",
+    "bioio-tifffile>=1.3",  # a backup tifffile reader with better performance than imageio
+    "bioio-imageio>=1.3",
     "zarr>=3.1.3",  # tifffile's ZarrTiffStore needs set_partial_values/supports_partial_writes
     "napari-plugin-manager>=0.1.7",  # Renamed to PYPI from PIP for tool selection https://github.com/napari/napari-plugin-manager/pull/176
-    "pooch",  # for downloading sample data from remote URLs
+    "pooch>=1.8",  # for downloading sample data from remote URLs
 ]
 
 [project.optional-dependencies]
-# napari with its default Qt backend and optional packages, except numba
-all = ["napari[qt,optional-base,bermuda]"]
+# napari with PyQt6 and its optional packages, except numba
+all = [
+    "napari[pyqt6,optional-base]>=0.5.4",
+    "bermuda>=0.1.5",  # not napari[bermuda], which needs napari 0.6
+]
 
 [dependency-groups]
 dev = [
-    "pytest",  # https://docs.pytest.org/en/latest/contents.html
-    "pytest-cov",  # https://pytest-cov.readthedocs.io/en/latest/
-    "pytest-qt",  # https://pytest-qt.readthedocs.io/en/latest/
-    "napari[qt,optional-base,bermuda]>=0.9.0rc0",  # for testing plugin settings
-    "npe2>=0.9.0rc0",  # for testing plugin settings
-    "bioio-czi",  # Include an additional priority reader for development/testing
-    "prek",  # runs the pre-commit hooks
+    "pytest>=8.0",  # https://docs.pytest.org/en/latest/contents.html
+    "pytest-cov>=6.0",  # https://pytest-cov.readthedocs.io/en/latest/
+    "pytest-qt>=4.4",  # https://pytest-qt.readthedocs.io/en/latest/
+    "napari[pyqt6]>=0.5.4",
+    "npe2>=0.9.0",  # for testing plugin settings
+    "bioio-czi>=2.0",  # Include an additional priority reader for development/testing
+    "prek>=0.3",  # runs the pre-commit hooks
 ]
 
 [project.entry-points."napari.manifest"]
