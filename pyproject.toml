@@ -28,7 +28,7 @@ requires-python = ">=3.11"
 # or any other Qt bindings directly (e.g. PyQt5, PySide2).
 # See best practices: https://napari.org/stable/plugins/building_a_plugin/best_practices.html
 dependencies = [
-    "napari>=0.6.2",
+    "napari>=0.5.4",
     "nbatch>=0.0.4",
     "natsort>=8.2",
     "magicgui>=0.8.3",
@@ -47,14 +47,17 @@ dependencies = [
 
 [project.optional-dependencies]
 # napari with PyQt6 and its optional packages, except numba
-all = ["napari[pyqt6,optional-base,bermuda]>=0.6.2"]
+all = [
+    "napari[pyqt6,optional-base]>=0.5.4",
+    "bermuda>=0.1.5",  # not napari[bermuda], which needs napari 0.6
+]
 
 [dependency-groups]
 dev = [
     "pytest>=8.0",  # https://docs.pytest.org/en/latest/contents.html
     "pytest-cov>=6.0",  # https://pytest-cov.readthedocs.io/en/latest/
     "pytest-qt>=4.4",  # https://pytest-qt.readthedocs.io/en/latest/
-    "napari[pyqt6]>=0.6.2",
+    "napari[pyqt6]>=0.5.4",
     "npe2>=0.9.0",  # for testing plugin settings
     "bioio-czi>=2.0",  # Include an additional priority reader for development/testing
     "prek>=0.3",  # runs the pre-commit hooks

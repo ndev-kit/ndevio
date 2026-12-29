@@ -89,9 +89,10 @@ class TestOpenPluginInstallerIntegration:
 
         # Find the widget
         widget = None
-        for name, w in viewer.window.dock_widgets.items():
+        for name, w in viewer.window._dock_widgets.items():
             if 'Install BioIO Plugin' in name:
-                widget = w
+                # `inner_widget()` does this, but only since napari 0.6.2
+                widget = w.widget()._magic_widget
                 break
 
         return viewer, widget, test_path
@@ -103,7 +104,7 @@ class TestOpenPluginInstallerIntegration:
         viewer, widget, test_path = viewer_with_plugin_installer
 
         # Widget is docked
-        assert len(viewer.window.dock_widgets) > 0
+        assert len(viewer.window._dock_widgets) > 0
         assert widget is not None
 
         # Widget has correct path and suggestions
