@@ -57,6 +57,7 @@ dev = [
     "napari[qt,optional-base,bermuda]>=0.9.0rc0",  # for testing plugin settings
     "npe2>=0.9.0rc0",  # for testing plugin settings
     "bioio-czi",  # Include an additional priority reader for development/testing
+    "prek",  # runs the pre-commit hooks
 ]
 
 [project.entry-points."napari.manifest"]
