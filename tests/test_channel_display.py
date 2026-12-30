@@ -111,6 +111,16 @@ def test_defaults_apply_when_nothing_was_chosen(make_store, channels):
     assert not any('contrast_limits' in kw for kw in layers)
 
 
+def test_zarr_colors_may_start_with_a_hash(make_store):
+    layers = _layers(make_store([{'color': f'#{c}'} for c in RGB]))
+
+    assert [kw['colormap'] for kw in layers] == [
+        '#ff0000',
+        '#00ff00',
+        '#0000ff',
+    ]
+
+
 def test_black_counts_as_no_color(make_store):
     """Napari draws black as inverted gray, which hides other channels."""
     channels = [{'color': c} for c in ('000000', '00FF00', '0000FF')]
