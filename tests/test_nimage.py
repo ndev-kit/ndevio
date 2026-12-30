@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from pathlib import Path
 from unittest import mock
-from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -674,99 +673,17 @@ def test_set_scene_invalidates_cached_layer_data(resources_dir: Path):
     assert img._layer_metadata is not None
 
 
-class TestReaderFallback:
-    """Tests for reader selection/fallback logic in nImage.__init__."""
-
-    def test_resolved_reader_used_when_it_works(self, resources_dir: Path):
-        """Test that the resolved reader is used when it works."""
-        with patch('ndevio.nimage._resolve_reader') as mock_resolve:
-            from bioio_tifffile import Reader
-
-            mock_resolve.return_value = Reader
-
-            img = nImage(str(resources_dir / 'cells3d2ch_legacy.tiff'))
-
-            # Verify _resolve_reader was called
-            mock_resolve.assert_called_once()
-            assert img is not None
-            assert img.reader.name == 'bioio_tifffile'
-
-    def test_failed_reader_falls_back(self, resources_dir: Path):
-        """Test that a reader which can't read the file falls back."""
-        with patch('ndevio.nimage._resolve_reader') as mock_resolve:
-            from bioio_czi import Reader
-
-            mock_resolve.return_value = Reader
-
-            img = nImage(str(resources_dir / 'cells3d2ch_legacy.tiff'))
-
-            # Verify _resolve_reader was called
-            mock_resolve.assert_called_once()
-            assert img is not None
-            # Should have fallen back to bioio's default (ome-tiff)
-            assert img.reader.name == 'bioio_ome_tiff'
-
-    def test_no_reader_uses_default(self, resources_dir: Path):
-        """Test that no resolved reader uses bioio's default priority."""
-        with patch('ndevio.nimage._resolve_reader') as mock_resolve:
-            mock_resolve.return_value = None  # No explicit reader
-
-            img = nImage(str(resources_dir / 'cells3d2ch_legacy.tiff'))
-            assert img is not None
-            mock_resolve.assert_called_once()
-            assert img.reader.name == 'bioio_ome_tiff'
-
-
-class TestResolveReaderFunction:
-    """Tests for _resolve_reader function."""
-
-    def test_returns_none_without_explicit_reader(self):
-        """Returns None (bioio picks the reader) when no reader is given."""
-        from ndevio.nimage import _resolve_reader
-
-        result = _resolve_reader('test.tiff', None)
-        assert result is None
-
-    def test_returns_explicit_reader(self):
-        """An explicit reader is returned as-is."""
-        from bioio_tifffile import Reader as TifffileReader
-
-        from ndevio.nimage import _resolve_reader
-
-        result = _resolve_reader('test.tiff', TifffileReader)
-        assert result == TifffileReader
-
-    def test_array_input_returns_none(self):
-        """Array inputs don't need reader resolution."""
-        import numpy as np
-
-        from ndevio.nimage import _resolve_reader
-
-        arr = np.zeros((10, 10), dtype=np.uint8)
-        result = _resolve_reader(arr, None)
-        assert result is None
-
-
 class TestNonPathImageHandling:
     """Tests for handling non-path inputs (arrays)."""
 
-    def test_array_input_no_reader_resolution(self):
-        """Test that arrays don't trigger reader resolution."""
-        import numpy as np
+    def test_array_input(self):
+        """Arrays open without a path or a file reader."""
+        arr = np.arange(100, dtype=np.uint8).reshape(10, 10)
 
-        with patch('ndevio.nimage._resolve_reader') as mock_resolve:
-            # Create a simple array
-            arr = np.zeros((10, 10), dtype=np.uint8)
+        img = nImage(arr)
 
-            # This should work
-            img = nImage(arr)
-            assert img is not None
-
-            # _resolve_reader should have been called but returned None
-            mock_resolve.assert_called_once()
-            # First arg is the image, second is explicit_reader (None)
-            call_args = mock_resolve.call_args
-            assert call_args[0][1] is None  # explicit_reader is None
+        assert img.path is None
+        np.testing.assert_array_equal(img.data.squeeze(), arr)
 
     def test_unsupported_array_raises_without_suggestions(self):
         """Test that unsupported arrays raise error without plugin suggestions."""
@@ -782,41 +699,38 @@ class TestNonPathImageHandling:
         )
 
 
-class TestExplicitReaderParameter:
-    """Tests for when reader is explicitly provided."""
+class TestReaderParameter:
+    """Tests for which bioio reader opens the image."""
 
-    def test_explicit_reader_used_directly(self, resources_dir: Path):
-        """Test that an explicit reader parameter is used directly."""
+    def test_bioio_picks_the_reader_by_default(self, resources_dir: Path):
+        """Without ``reader``, bioio's own priority applies."""
+        img = nImage(resources_dir / CELLS3D2CH_OME_TIFF)
+        assert img.reader.name == 'bioio_ome_tiff'
+
+    def test_explicit_reader_is_used(self, resources_dir: Path):
+        """An explicit reader wins over the one bioio would pick."""
         from bioio_tifffile import Reader as TifffileReader
 
-        with patch('ndevio.nimage._resolve_reader') as mock_resolve:
-            mock_resolve.return_value = TifffileReader
+        img = nImage(
+            resources_dir / CELLS3D2CH_OME_TIFF, reader=TifffileReader
+        )
+        assert img.reader.name == 'bioio_tifffile'
 
-            # Explicit reader should be used directly
-            img = nImage(
-                str(resources_dir / 'cells3d2ch_legacy.tiff'),
-                reader=TifffileReader,
-            )
-
-            assert img is not None
-            # _resolve_reader should return the explicit reader
-            mock_resolve.assert_called_once()
-            call_args = mock_resolve.call_args
-            assert call_args[0][1] == TifffileReader  # explicit_reader
-
-    def test_explicit_reader_fails_falls_back(self, resources_dir: Path):
-        """Test explicit reader that fails falls back to default."""
+    def test_explicit_reader_that_fails_raises(self, resources_dir: Path):
+        """No other reader is tried, and the error is about this reader."""
         from bioio_czi import Reader as CziReader
 
-        # Use CZI reader on a TIFF file - it should fail and fall back
-        img = nImage(
-            str(resources_dir / 'cells3d2ch_legacy.tiff'),
-            reader=CziReader,
-        )
+        with pytest.raises(UnsupportedFileFormatError) as exc_info:
+            nImage(resources_dir / CELLS3D2CH_OME_TIFF, reader=CziReader)
 
-        assert img is not None
-        # Should have fallen back to bioio's default
-        assert img.reader.name == 'bioio_ome_tiff'
+        assert 'specified readers' in str(exc_info.value)
+
+    def test_own_chunk_dims_are_kept(self, resources_dir: Path):
+        """Loading plane by plane is only the default."""
+        img = nImage(
+            resources_dir / CELLS3D2CH_OME_TIFF, chunk_dims=['Z', 'Y', 'X']
+        )
+        assert img.dask_data.chunksize[2] == img.dims.Z > 1
 
     @pytest.mark.parametrize('as_list', [False, True])
     def test_explicit_reader_without_chunk_dims(
