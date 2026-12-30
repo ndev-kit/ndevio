@@ -23,8 +23,8 @@ SUPPORTED_LAYER_TYPES = frozenset({'image', 'labels'})
 # The axes a layer may have, in NGFF's order; the writer adds C.
 _AXES = ('T', 'Z', 'Y', 'X')
 
-# napari names unnamed axes '-1', '-2', ...
-_PLACEHOLDER_AXIS = re.compile(r'^-\d+$')
+# napari names unnamed axes '-1', '-2', ... ('axis -1' in older versions).
+_PLACEHOLDER_AXIS = re.compile(r'^(axis )?-\d+$')
 
 # napari's default unit says nothing physical.
 _NO_UNIT = frozenset({'pixel', 'px', ''})

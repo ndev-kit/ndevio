@@ -179,7 +179,10 @@ class TestImageRoundTrip:
         np.testing.assert_array_equal(saved, rgba[..., :3])
         assert 'alpha not saved' in caplog.text
 
-    def test_napari_placeholder_axes_and_pixel_units(self, tmp_path, stack):
+    @pytest.mark.parametrize('prefix', ['', 'axis '])
+    def test_napari_placeholder_axes_and_pixel_units(
+        self, tmp_path, stack, prefix
+    ):
         path = tmp_path / 'a.ome.zarr'
         write_layers_to_ome_zarr(
             str(path),
@@ -188,7 +191,9 @@ class TestImageRoundTrip:
                     stack,
                     {
                         'name': 'raw',
-                        'axis_labels': ('-3', '-2', '-1'),
+                        'axis_labels': tuple(
+                            f'{prefix}{i}' for i in (-3, -2, -1)
+                        ),
                         'units': ('pixel', 'pixel', 'pixel'),
                     },
                     'image',
