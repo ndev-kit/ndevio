@@ -7,6 +7,7 @@ nobody chose, so those are treated as missing and ndevio's defaults apply.
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
@@ -110,6 +111,8 @@ def _window_limits(window: Any) -> tuple[float, float] | None:
     try:
         start, end = float(window['start']), float(window['end'])
     except (KeyError, TypeError, ValueError):
+        return None
+    if not (math.isfinite(start) and math.isfinite(end)):
         return None
     return (start, end) if start < end else None
 

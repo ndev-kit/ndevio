@@ -146,6 +146,22 @@ def test_unchosen_window_is_left_to_napari(make_store, colors, window):
     assert not any('contrast_limits' in kw for kw in layers)
 
 
+@pytest.mark.parametrize(
+    ('start', 'end'),
+    [
+        pytest.param(0, float('inf'), id='infinite'),
+        pytest.param(900, 100, id='reversed'),
+        pytest.param(100, 100, id='empty'),
+    ],
+)
+def test_unusable_window_is_left_to_napari(make_store, start, end):
+    channels = [{'color': c, 'window': _window(start, end)} for c in RGB]
+
+    layers = _layers(make_store(channels))
+
+    assert not any('contrast_limits' in kw for kw in layers)
+
+
 def test_channel_kwargs_win_over_the_file(make_store):
     channels = [
         {'label': n, 'color': c} for n, c in zip('abc', RGB, strict=True)
