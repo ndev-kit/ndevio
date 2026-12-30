@@ -384,6 +384,17 @@ def test_viewer_says_why_it_does_not_save(
     np.testing.assert_array_equal(np.asarray(viewer.layers[0].data[0]), stack)
 
 
+def test_viewer_says_why_layers_do_not_fit(
+    make_napari_viewer, ndevio_plugin, tmp_path, stack, mask
+):
+    viewer = make_napari_viewer()
+    viewer.add_image(stack)
+    viewer.add_labels(mask[:, :16])
+
+    with pytest.raises(SaveNormalizationError, match='same axes and shape'):
+        viewer.layers.save(str(tmp_path / 'a.ome.zarr'), plugin='ndevio')
+
+
 class TestReplacingAStore:
     """Saving over a store must never lose what was asked to be saved."""
 

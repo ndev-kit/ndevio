@@ -35,8 +35,12 @@ _HEX = re.compile(r'^#?([0-9a-fA-F]{6})([0-9a-fA-F]{2})?$')
 _NAME_DELIMITER = ' :: '
 
 
-class SaveNormalizationError(ValueError):
-    """Raised when napari layer data cannot be normalized for saving."""
+class SaveNormalizationError(Exception):
+    """Raised when napari layer data cannot be normalized for saving.
+
+    Not a ``ValueError``: napari takes those to mean that no writer fits, and
+    doesn't show the message.
+    """
 
 
 @dataclass(frozen=True)
