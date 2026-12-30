@@ -310,7 +310,16 @@ class TestNapariLayers:
         np.testing.assert_array_equal(np.asarray(new_labels.data), mask)
 
 
-def test_viewer_save_and_reopen(make_napari_viewer, tmp_path, stack, mask):
+@pytest.fixture
+def ndevio_plugin(npe2pm):
+    """Register ndevio, which older napari hides from test viewers."""
+    with npe2pm.tmp_plugin(package='ndevio'):
+        yield
+
+
+def test_viewer_save_and_reopen(
+    make_napari_viewer, ndevio_plugin, tmp_path, stack, mask
+):
     """Save from a viewer with napari's own save, open it again."""
     viewer = make_napari_viewer()
     viewer.add_image(
