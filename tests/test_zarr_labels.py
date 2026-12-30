@@ -209,13 +209,16 @@ def _one_color():
 def test_opening_says_when_labels_are_recolored_or_read_only(
     make_store, serve_directory, notifications
 ):
-    path = make_store({'nuclei': (LABELS, _one_color())}, levels=2)
+    labels = (LABELS, _one_color())
+    path = make_store({'nuclei': labels, 'cells': labels}, levels=2)
 
     napari_reader_function(f'{serve_directory(path.parent)}/{path.name}')
 
-    (message,) = notifications()
-    assert 'read-only, because they are remote' in message
-    assert 'same color' in message
+    # Once each, however many label images there are.
+    assert notifications() == [
+        'Remote multiscale labels are read-only.',
+        "Labels stored in one color use napari's colors.",
+    ]
 
 
 def test_opening_ordinary_labels_says_nothing(make_store, notifications):
@@ -236,7 +239,7 @@ def test_scene_widget_says_it_too(
     widget._scene_list_widget.value = widget.scenes[:1]
 
     (message,) = notifications()[notification_count:]
-    assert 'same color' in message
+    assert 'one color' in message
 
 
 def test_a_bad_label_does_not_stop_the_rest(make_store, caplog):

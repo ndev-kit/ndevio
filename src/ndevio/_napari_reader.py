@@ -128,11 +128,11 @@ def napari_reader_function(
 
 
 def _show_notes(notes: list[str]) -> None:
-    """Show what nImage noted about the layers, as one notification."""
-    if notes:
-        from napari.utils.notifications import show_info
+    """Show each thing nImage noted about the layers once."""
+    from napari.utils.notifications import show_info
 
-        show_info('\n'.join(dict.fromkeys(notes)))  # once each
+    for note in dict.fromkeys(notes):
+        show_info(note)
 
 
 def _open_scene_container(path: PathLike, img: nImage) -> None:

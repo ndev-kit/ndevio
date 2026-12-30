@@ -120,7 +120,8 @@ class nImage(BioImage):
         self._layer_data = None
         self._layer_metadata = None
         self._use_dask_cache = None
-        # What the user may wonder about in the layers made last.
+        # What the user may wonder about in the layers made last.  Short,
+        # because napari's popups cut off after some 50 characters.
         self._notes: list[str] = []
         self._initialize_source_state(image)
 
@@ -580,11 +581,8 @@ class nImage(BioImage):
                 # napari can only paint on a single level, in memory.
                 data = np.asarray(data[0])
             elif len(data) > 1:
-                why = 'remote' if self._is_remote else 'too big to load'
-                self._notes.append(
-                    f'Labels "{label.name}" are read-only, because they are '
-                    f"{why} and napari can't edit multiscale labels."
-                )
+                kind = 'Remote' if self._is_remote else 'Large'
+                self._notes.append(f'{kind} multiscale labels are read-only.')
             colormap = {
                 None: (0.5, 0.5, 0.5, 1.0),  # labels without a colour
                 0: (0.0, 0.0, 0.0, 0.0),
@@ -594,8 +592,7 @@ class nImage(BioImage):
             use_stored = label.colors and not label.is_one_color
             if label.is_one_color:
                 self._notes.append(
-                    f'Labels "{label.name}" are all stored in the same color, '
-                    "so they are shown in napari's colors instead."
+                    "Labels stored in one color use napari's colors."
                 )
             tuples.append(
                 build_layer_tuple(
