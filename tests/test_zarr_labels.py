@@ -8,6 +8,8 @@ import zarr
 from napari.layers import Layer
 
 from ndevio import nImage
+from ndevio._napari_reader import napari_reader_function
+from ndevio.widgets._scene_widget import nImageSceneWidget
 
 LABELS = np.zeros((4, 16, 16), 'uint32')
 LABELS[:, 2:6, 2:6] = 1
@@ -172,6 +174,69 @@ def test_labels_stored_in_one_color_use_the_cycle(make_store):
 
     layer = Layer.create(data, kwargs, 'labels')
     assert not np.allclose(layer.get_color(1), layer.get_color(70000))
+
+
+@pytest.fixture
+def notifications():
+    """The info messages napari was asked to show."""
+    from napari.utils.notifications import (
+        NotificationSeverity,
+        notification_manager,
+    )
+
+    with notification_manager:
+        notification_manager.records.clear()
+        # Warnings from other libraries are recorded too.
+        yield lambda: [
+            str(n.message)
+            for n in notification_manager.records
+            if n.severity == NotificationSeverity.INFO
+        ]
+        notification_manager.records.clear()
+
+
+def _one_color():
+    return {
+        'image-label': {
+            'colors': [
+                {'label-value': value, 'rgba': [128, 128, 128, 128]}
+                for value in (1, 70000)
+            ]
+        }
+    }
+
+
+def test_opening_says_when_labels_are_recolored_or_read_only(
+    make_store, serve_directory, notifications
+):
+    path = make_store({'nuclei': (LABELS, _one_color())}, levels=2)
+
+    napari_reader_function(f'{serve_directory(path.parent)}/{path.name}')
+
+    (message,) = notifications()
+    assert 'read-only, because they are remote' in message
+    assert 'same color' in message
+
+
+def test_opening_ordinary_labels_says_nothing(make_store, notifications):
+    path = make_store({'nuclei': (LABELS, {})}, levels=2)
+
+    napari_reader_function(path)
+
+    assert notifications() == []
+
+
+def test_scene_widget_says_it_too(
+    make_store, make_napari_viewer, notifications
+):
+    path = make_store({'nuclei': (LABELS, _one_color())})
+    widget = nImageSceneWidget(make_napari_viewer(), path, nImage(path))
+    notification_count = len(notifications())
+
+    widget._scene_list_widget.value = widget.scenes[:1]
+
+    (message,) = notifications()[notification_count:]
+    assert 'same color' in message
 
 
 def test_a_bad_label_does_not_stop_the_rest(make_store, caplog):

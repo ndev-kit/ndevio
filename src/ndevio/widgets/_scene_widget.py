@@ -108,6 +108,7 @@ class nImageSceneWidget(Container):
         if self.settings.reader.clear_layers_on_new_scene:
             self.viewer.layers.clear()
 
+        notes = []
         for scene in self._scene_list_widget.value:
             if scene is None:
                 continue
@@ -121,3 +122,8 @@ class nImageSceneWidget(Container):
             for ldt in self.img.get_layer_data_tuples():
                 layer = Layer.create(*ldt)
                 self.viewer.add_layer(layer)
+            notes.extend(self.img._notes)
+
+        from .._napari_reader import _show_notes
+
+        _show_notes(notes)

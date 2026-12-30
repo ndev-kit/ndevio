@@ -107,19 +107,32 @@ def napari_reader_function(
 
     # open first scene only
     if len(img.scenes) == 1 or open_first_scene_only:
-        return img.get_layer_data_tuples()
+        layer_list = img.get_layer_data_tuples()
+        _show_notes(img._notes)
+        return layer_list
 
     # open all scenes as layers
     if open_all_scenes:
         layer_list = []
+        notes = []
         for scene in img.scenes:
             img.set_scene(scene)
             layer_list.extend(img.get_layer_data_tuples())
+            notes.extend(img._notes)
+        _show_notes(notes)
         return layer_list
 
     # else: open scene widget
     _open_scene_container(path=path, img=img)
     return [(None,)]  # type: ignore[return-value]
+
+
+def _show_notes(notes: list[str]) -> None:
+    """Show what nImage noted about the layers, as one notification."""
+    if notes:
+        from napari.utils.notifications import show_info
+
+        show_info('\n'.join(dict.fromkeys(notes)))  # once each
 
 
 def _open_scene_container(path: PathLike, img: nImage) -> None:

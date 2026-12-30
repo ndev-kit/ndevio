@@ -120,6 +120,8 @@ class nImage(BioImage):
         self._layer_data = None
         self._layer_metadata = None
         self._use_dask_cache = None
+        # What the user may wonder about in the layers made last.
+        self._notes: list[str] = []
         self._initialize_source_state(image)
 
         # Any compatibility warnings for old formats should be emitted at this point
@@ -557,6 +559,7 @@ class nImage(BioImage):
         https://napari.org/dev/plugins/building_a_plugin/guides.html
 
         """
+        self._notes = []
         return [
             *self._channel_layer_tuples(
                 layer_type, channel_types, channel_kwargs
@@ -576,6 +579,12 @@ class nImage(BioImage):
             if not self._is_remote and self._fits_in_memory(data[0].nbytes):
                 # napari can only paint on a single level, in memory.
                 data = np.asarray(data[0])
+            elif len(data) > 1:
+                why = 'remote' if self._is_remote else 'too big to load'
+                self._notes.append(
+                    f'Labels "{label.name}" are read-only, because they are '
+                    f"{why} and napari can't edit multiscale labels."
+                )
             colormap = {
                 None: (0.5, 0.5, 0.5, 1.0),  # labels without a colour
                 0: (0.0, 0.0, 0.0, 0.0),
@@ -583,6 +592,11 @@ class nImage(BioImage):
             }
             # In a single colour, labels that touch can't be told apart.
             use_stored = label.colors and not label.is_one_color
+            if label.is_one_color:
+                self._notes.append(
+                    f'Labels "{label.name}" are all stored in the same color, '
+                    "so they are shown in napari's colors instead."
+                )
             tuples.append(
                 build_layer_tuple(
                     data,
