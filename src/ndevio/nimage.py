@@ -105,8 +105,11 @@ class nImage(BioImage):
                 raise_unsupported_with_suggestions(image)
             raise
 
-        # One dask task per plane, so moving through Z doesn't load the whole
-        # volume.  Readers that have this only use it once they load data.
+        # Load one YX plane per dask task by default, so moving through Z
+        # doesn't load the whole volume.  This is set here and not passed to
+        # __init__, because bioio has only now picked the reader, and not every
+        # reader takes chunk_dims (OME-Zarr uses the chunks in the file).
+        # Setting it now is in time: readers use it when they load data.
         if 'chunk_dims' not in kwargs and hasattr(self.reader, 'chunk_dims'):
             self.reader.chunk_dims = ['Y', 'X']
 
