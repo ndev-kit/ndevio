@@ -82,7 +82,10 @@ class TestStoreLayout:
         assert ome['image-label']['source'] == {'image': '../../'}
         assert 'multiscales' in ome
         assert 'omero' not in ome
-        assert 'ndevio' not in root.attrs
+        assert root.attrs['ndevio'] == {
+            'version': 1,
+            'layer_types': ['image'],
+        }
 
     def test_overwrites_an_existing_store(self, tmp_path, stack, mask):
         path = tmp_path / 'a.ome.zarr'
@@ -246,13 +249,29 @@ class TestLabelsRoundTrip:
         assert colours[1] == pytest.approx((1, 0, 0, 1))
         assert colours[2] == pytest.approx((0, 0, 1, 1))
 
+    @pytest.mark.parametrize(
+        ('file', 'name'),
+        [
+            ('cells_mask', 'DAPI'),
+            ('cells', 'label-free'),
+            ('cells', 'Region 1'),
+        ],
+    )
+    def test_images_with_a_name_like_labels_stay_images(
+        self, tmp_path, stack, file, name
+    ):
+        path = tmp_path / f'{file}.ome.zarr'
+        write_layers_to_ome_zarr(str(path), [_image(stack, name)])
+        assert _kinds(path) == ['image']
+
     def test_labels_alone_reopen_as_labels(self, tmp_path, mask):
-        path = tmp_path / 'labels.ome.zarr'
+        """Nothing in the names says that these are labels."""
+        path = tmp_path / 'a.ome.zarr'
         write_layers_to_ome_zarr(str(path), [_labels(mask, 'manual')])
         assert _kinds(path) == ['labels']
 
     def test_caller_override_beats_the_recorded_type(self, tmp_path, mask):
-        path = tmp_path / 'labels.ome.zarr'
+        path = tmp_path / 'a.ome.zarr'
         write_layers_to_ome_zarr(str(path), [_labels(mask, 'manual')])
         tuples = nImage(path).get_layer_data_tuples(layer_type='image')
         assert [kind for _, _, kind in tuples] == ['image']

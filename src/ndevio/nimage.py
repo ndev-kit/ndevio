@@ -506,8 +506,9 @@ class nImage(BioImage):
     def _recorded_layer_types(self) -> list[str]:
         """Per channel, the layer type that ndevio's writer recorded.
 
-        OME-Zarr can't say that channels are labels when there is no image
-        to store them under, so the writer adds an ``ndevio`` attribute.
+        OME-Zarr can't say whether a channel is an image or labels, and a
+        guess from its name can be wrong, so the writer adds an ``ndevio``
+        attribute.
         """
         raw = self._resolved_metadata.metadata['raw_image_metadata']
         ours = (getattr(raw, 'attributes', None) or {}).get('ndevio')

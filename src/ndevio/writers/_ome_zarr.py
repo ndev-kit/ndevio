@@ -20,8 +20,8 @@ labels layers          ``labels/<name>``, an image-label with the image's
 =====================  ==================================================
 
 When only labels layers are saved there is no image to put them under, so
-they are stacked as the root image and an ``ndevio`` attribute records
-that they are labels.
+they are stacked as the root image.  An ``ndevio`` attribute records the
+layer type of each channel, so that nImage doesn't guess it from the names.
 
 Data is written chunk by chunk through dask.  To convert files, use
 bioio-conversion (https://github.com/bioio-devs/bioio-conversion), which
@@ -199,11 +199,10 @@ def _write_specs(
     level_shapes = _write_root_image(path, root_specs, image_name)
 
     root = zarr.open_group(path, mode='r+')
-    if not images:
-        root.attrs[NDEVIO_ATTR] = {
-            'version': NDEVIO_ATTR_VERSION,
-            'layer_types': [s.layer_type for s in root_specs],
-        }
+    root.attrs[NDEVIO_ATTR] = {
+        'version': NDEVIO_ATTR_VERSION,
+        'layer_types': [s.layer_type for s in root_specs],
+    }
     if label_specs:
         folders = _label_folders([s.name for s in label_specs])
         root.require_group(LABELS_GROUP).attrs['ome'] = {

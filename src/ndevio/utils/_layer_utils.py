@@ -57,7 +57,7 @@ def resolve_layer_type(
     1. ``global_override`` — applies the same type to every channel.
     2. ``channel_types`` — per-channel lookup by name.
     3. ``recorded`` — the type the file records for this channel (an
-       OME-Zarr store of labels only, written by ndevio).
+       OME-Zarr store written by ndevio).
     4. ``channel_name`` keyword detection — checks for label-like keywords.
     5. ``path_stem`` fallback — filename stem used when the channel name
        gives no signal (e.g. generic ``'0'`` from a file named
