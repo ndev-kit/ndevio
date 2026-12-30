@@ -111,6 +111,15 @@ def test_defaults_apply_when_nothing_was_chosen(make_store, channels):
     assert not any('contrast_limits' in kw for kw in layers)
 
 
+def test_black_counts_as_no_color(make_store):
+    """Napari draws black as inverted gray, which hides other channels."""
+    channels = [{'color': c} for c in ('000000', '00FF00', '0000FF')]
+
+    layers = _layers(make_store(channels))
+
+    assert [kw['colormap'] for kw in layers] == ['cyan', '#00ff00', '#0000ff']
+
+
 def test_photo_keeps_its_full_range(make_store):
     """Stretching red, green and blue separately changes the colours."""
     photo = [{'color': c, 'window': _window(0, 65535)} for c in RGB]
@@ -172,6 +181,9 @@ def test_multiscale_zarr_without_omero_opens(make_store):
         pytest.param(None, ['magenta', 'green'], id='not stated'),
         pytest.param([[0, 0, 255]], ['#0000ff'], id='one channel'),
         pytest.param([[255, 255, 255]], ['gray'], id='one white channel'),
+        pytest.param(
+            [[0, 0, 0], [0, 255, 0]], ['magenta', '#00ff00'], id='black'
+        ),
     ],
 )
 def test_ome_tiff_channel_colors(tmp_path, colors, expected):

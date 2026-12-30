@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
 _HEX_COLOR = re.compile(r'^#?([0-9a-fA-F]{6})$')
 _WHITE = '#ffffff'
+_BLACK = '#000000'
 _RGB = ['#ff0000', '#00ff00', '#0000ff']
 
 
@@ -87,10 +88,17 @@ def display_from_ome(
 
 
 def _with_colors(colors: list[str | None]) -> list[dict[str, Any]]:
-    """One dict per channel.  White on all of them means nobody chose."""
+    """One dict per channel.  White on all of them means nobody chose.
+
+    Neither does black on any: napari would draw it as an inverted gray, whose
+    white background hides the other channels.
+    """
     if all(color == _WHITE for color in colors):
         return [{} for _ in colors]
-    return [{'colormap': color} if color else {} for color in colors]
+    return [
+        {'colormap': color} if color and color != _BLACK else {}
+        for color in colors
+    ]
 
 
 def _hex_color(color: Any) -> str | None:
