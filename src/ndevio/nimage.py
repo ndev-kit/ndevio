@@ -586,7 +586,7 @@ class nImage(BioImage):
                 **(
                     display[0] if display and effective_type == 'image' else {}
                 ),
-                **(channel_kwargs or {}).get(channel_name, {}),
+                **((channel_kwargs or {}).get(channel_name) or {}),
             }
             return [
                 build_layer_tuple(
@@ -627,7 +627,7 @@ class nImage(BioImage):
                     if i < len(display) and effective_type == 'image'
                     else {}
                 ),
-                **(channel_kwargs or {}).get(channel_name, {}),
+                **((channel_kwargs or {}).get(channel_name) or {}),
             }
 
             tuples.append(

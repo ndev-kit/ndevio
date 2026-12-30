@@ -174,6 +174,18 @@ def test_channel_kwargs_win_over_the_file(make_store):
     assert [kw['colormap'] for kw in layers] == ['#ff0000', 'magma', '#0000ff']
 
 
+@pytest.mark.parametrize('n', [1, 3])
+def test_channel_kwargs_can_be_none(make_store, n):
+    channels = [
+        {'label': name, 'color': c}
+        for name, c in zip('abc'[:n], RGB[:n], strict=True)
+    ]
+
+    layers = _layers(make_store(channels, n=n), channel_kwargs={'a': None})
+
+    assert layers[0]['colormap'] == '#ff0000'
+
+
 def test_labels_layers_ignore_the_display(make_store):
     layers = _layers(
         make_store([{'color': c} for c in RGB]), layer_type='labels'
