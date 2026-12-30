@@ -186,9 +186,10 @@ def test_channel_kwargs_can_be_none(make_store, n):
     assert layers[0]['colormap'] == '#ff0000'
 
 
-def test_labels_layers_ignore_the_display(make_store):
+@pytest.mark.parametrize('n', [1, 3])
+def test_labels_layers_ignore_the_display(make_store, n):
     layers = _layers(
-        make_store([{'color': c} for c in RGB]), layer_type='labels'
+        make_store([{'color': c} for c in RGB[:n]], n=n), layer_type='labels'
     )
 
     assert not any('colormap' in kw for kw in layers)
