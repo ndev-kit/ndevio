@@ -347,24 +347,67 @@ def test_viewer_save_and_reopen(
     np.testing.assert_array_equal(np.asarray(labels.data), painted.data)
 
 
+def test_viewer_says_why_it_does_not_save(
+    make_napari_viewer, ndevio_plugin, tmp_path, stack, mask
+):
+    """Open a multiscale image, add labels, save over it."""
+    path = tmp_path / 'a.ome.zarr'
+    write_layers_to_ome_zarr(
+        str(path), [_image([stack, stack[:, ::2, ::2]], 'DAPI')]
+    )
+    viewer = make_napari_viewer()
+    viewer.open(str(path), plugin='ndevio')
+    viewer.add_labels(mask, scale=(2.0, 0.5, 0.5), axis_labels=('Z', 'Y', 'X'))
+
+    with pytest.raises(FileExistsError, match='Save under another name'):
+        viewer.layers.save(str(path), plugin='ndevio')
+
+    np.testing.assert_array_equal(np.asarray(viewer.layers[0].data[0]), stack)
+
+
 class TestReplacingAStore:
     """Saving over a store must never lose what was asked to be saved."""
 
-    def test_layers_that_read_from_the_store_being_replaced(
-        self, tmp_path, stack, mask
+    @pytest.mark.parametrize('opened_with', ['ndevio', 'dask', 'zarr'])
+    def test_a_store_that_a_layer_reads_from_is_not_replaced(
+        self, tmp_path, stack, mask, opened_with
     ):
+        """The open layer would read zeros, and the next save write them."""
+        import dask.array as da
+
         path = tmp_path / 'a.ome.zarr'
         levels = [stack, stack[:, ::2, ::2]]
         write_layers_to_ome_zarr(
             str(path), [_image(levels, 'DAPI'), _labels(mask, 'nuclei')]
         )
-        # Multiscale layers read the store lazily, from the path written to.
-        write_layers_to_ome_zarr(
-            str(path), nImage(path).get_layer_data_tuples(), overwrite=True
-        )
+        if opened_with == 'ndevio':
+            layers = nImage(path).get_layer_data_tuples()
+        elif opened_with == 'dask':
+            layers = [_image(da.from_zarr(str(path / '0'))[0] + 1, 'DAPI')]
+        else:
+            layers = [_image(zarr.open_array(path / 'labels/nuclei/0'), 'a')]
+
+        with pytest.raises(FileExistsError, match='Save under another name'):
+            write_layers_to_ome_zarr(str(path), layers, overwrite=True)
+
         image, labels = nImage(path).get_layer_data_tuples()
         np.testing.assert_array_equal(_level0(image[0]), stack)
         np.testing.assert_array_equal(_level0(labels[0]), mask)
+
+    def test_layers_that_read_from_another_store(self, tmp_path, stack):
+        first, second = tmp_path / 'a.ome.zarr', tmp_path / 'b.ome.zarr'
+        levels = [stack, stack[:, ::2, ::2]]
+        for path in (first, second):
+            write_layers_to_ome_zarr(str(path), [_image(levels, 'DAPI')])
+        layers = nImage(first).get_layer_data_tuples()
+
+        for _ in range(2):
+            write_layers_to_ome_zarr(str(second), layers, overwrite=True)
+
+        np.testing.assert_array_equal(_level0(layers[0][0]), stack)
+        np.testing.assert_array_equal(
+            _level0(nImage(second).layer_data), stack
+        )
 
     def test_a_failed_save_leaves_the_old_store(self, tmp_path, stack):
         import dask.array as da

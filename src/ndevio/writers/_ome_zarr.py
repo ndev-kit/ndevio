@@ -34,7 +34,7 @@ import logging
 import re
 import shutil
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -74,9 +74,10 @@ def write_layers_to_ome_zarr(
         have the image's axes and level-0 shape.
     overwrite : bool
         Replace a store that is already there, once the new one is
-        complete.  The whole store goes, including label images that are
-        not in *layer_data*.  Without it, and always for a folder that is
-        not a Zarr store, ``FileExistsError`` is raised.
+        complete.  The whole store goes, including images and labels that
+        are not in *layer_data*.  Without it, and always for a folder that
+        is not a Zarr store, ``FileExistsError`` is raised.  A store that a
+        layer still loads its data from is never replaced either.
 
     Returns
     -------
@@ -95,8 +96,14 @@ def write_layers_to_ome_zarr(
         if not overwrite:
             raise FileExistsError(
                 f'{path} already exists. Pass overwrite=True to replace it, '
-                'including any label images stored in it.'
+                'including everything stored in it.'
             )
+        for spec in specs:
+            if any(_reads_from(level, target) for level in spec.data_levels):
+                raise FileExistsError(
+                    f'Save under another name: {spec.name!r} still loads '
+                    f'its data from {path}.'
+                )
     _write_and_replace(target, specs)
     return [str(path)]
 
@@ -114,9 +121,7 @@ def napari_write_ome_zarr(
 def _write_and_replace(path: Path, specs: list[LayerSaveSpec]) -> None:
     """Write next to *path*, then swap the finished store in.
 
-    The layers may read lazily from the very store being replaced, and
-    clearing it first would silently write zeros.  It also means that a
-    save that fails leaves the old store as it was.
+    A save that fails leaves the old store as it was.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     staging = path.parent / f'.{uuid.uuid4().hex[:8]}.tmp'
@@ -143,6 +148,43 @@ def _is_zarr(path: Path) -> bool:
     return any(
         (path / f).exists() for f in ('zarr.json', '.zgroup', '.zarray')
     )
+
+
+def _reads_from(level: Any, folder: Path) -> bool:
+    """Whether *level* is loaded on demand from a Zarr array in *folder*.
+
+    Replacing that store would change what an open layer shows, with no
+    error: chunks that moved read as zeros.  Saving again would then write
+    those zeros.
+    """
+    folder = folder.resolve()
+    for array in _zarr_arrays(getattr(level, 'dask', level)):
+        store = array.store
+        root = getattr(store, 'root', None) or getattr(store, 'path', None)
+        if root is not None:
+            location = Path(root, array.path).resolve()
+            if folder in (location, *location.parents):
+                return True
+    return False
+
+
+def _zarr_arrays(node: Any) -> Iterator[Any]:
+    """Every Zarr array in a dask graph, whoever made it and however."""
+    import zarr
+
+    if isinstance(node, zarr.Array):
+        yield node
+    elif isinstance(node, Mapping):
+        for child in node.values():
+            yield from _zarr_arrays(child)
+    elif isinstance(node, (list, tuple)):
+        for child in node:
+            yield from _zarr_arrays(child)
+    else:  # dask's own task types
+        for name in ('value', 'args', 'kwargs'):
+            child = getattr(node, name, None)
+            if isinstance(child, (zarr.Array, Mapping, list, tuple)):
+                yield from _zarr_arrays(child)
 
 
 def _write_specs(
