@@ -574,6 +574,9 @@ class nImage(BioImage):
         if root is None:
             return []
 
+        image_units = dict(
+            zip(self.layer_axis_labels, self.layer_units, strict=True)
+        )
         tuples = []
         for label in read_labels(root, self.reference_xarray.dims):
             data = label.levels
@@ -608,7 +611,13 @@ class nImage(BioImage):
                     metadata=self.layer_metadata,
                     scale=label.scale,
                     axis_labels=label.axis_labels,
-                    units=label.units,
+                    # A layer without units makes napari drop everyone's.
+                    units=tuple(
+                        unit or image_units.get(axis)
+                        for axis, unit in zip(
+                            label.axis_labels, label.units, strict=True
+                        )
+                    ),
                     extra_kwargs={'colormap': colormap}
                     if use_stored
                     else None,

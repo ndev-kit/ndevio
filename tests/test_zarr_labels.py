@@ -103,6 +103,20 @@ def test_labels_line_up_with_the_image(make_store, version):
         assert kwargs[key] == images[0][1][key]
 
 
+def test_labels_without_units_take_those_of_the_image(make_store):
+    """Otherwise napari drops the units of the whole viewer."""
+    path = make_store({'nuclei': (LABELS, {})})
+    group = zarr.open_group(path / 'labels' / 'nuclei', mode='r+')
+    ome = group.attrs['ome']
+    for axis in ome['multiscales'][0]['axes']:
+        del axis['unit']
+    group.attrs['ome'] = ome
+
+    ((_, kwargs),) = _labels(path)
+
+    assert kwargs['units'] == ('micrometer',) * 3
+
+
 def test_size_1_axes_are_dropped_as_in_the_image(make_store):
     path = make_store({'nuclei': (LABELS[None, None], {})}, dims='tczyx')
 
