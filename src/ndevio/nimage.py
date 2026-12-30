@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
+from inspect import Parameter, signature
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -685,6 +686,14 @@ def _prepare_bioimage_init_kwargs(
     return init_kwargs, fallback_kwargs
 
 
+def _takes_chunk_dims(reader: type[Reader]) -> bool:
+    """Whether a reader's constructor accepts ``chunk_dims``."""
+    params = signature(reader).parameters
+    return 'chunk_dims' in params or any(
+        p.kind is Parameter.VAR_KEYWORD for p in params.values()
+    )
+
+
 def _initialize_bioimage(
     instance: BioImage,
     *,
@@ -702,27 +711,31 @@ def _initialize_bioimage(
     """
     from bioio_base.exceptions import UnsupportedFileFormatError
 
-    def _init(reader: type[Reader] | Sequence[type[Reader]] | None) -> None:
-        """Initialize with chunk_dims, silently falling back without it."""
-        try:
-            BioImage.__init__(
-                instance, image=image, reader=reader, **init_kwargs
-            )
-        except TypeError as exc:
-            if 'chunk_dims' not in str(exc):
-                raise
-            BioImage.__init__(
-                instance, image=image, reader=reader, **fallback_kwargs
-            )
+    if resolved_reader is None:
+        readers = []
+    elif isinstance(resolved_reader, type):
+        readers = [resolved_reader]
+    else:
+        readers = resolved_reader
 
-    if resolved_reader is not None:
+    # bioio hides why an explicit reader failed, so check for chunk_dims up
+    # front. One reader at a time, because bioio gives a list the same kwargs.
+    for reader in readers:
+        kwargs = init_kwargs if _takes_chunk_dims(reader) else fallback_kwargs
         try:
-            _init(resolved_reader)
+            BioImage.__init__(instance, image=image, reader=reader, **kwargs)
             return
         except UnsupportedFileFormatError:
-            pass
+            continue
 
-    _init(None)
+    # An empty list is a mistake, so hand it to bioio, which raises.
+    default = None if readers else resolved_reader
+    try:
+        BioImage.__init__(instance, image=image, reader=default, **init_kwargs)
+    except TypeError as exc:
+        if 'chunk_dims' not in str(exc):
+            raise
+        BioImage.__init__(instance, image=image, **fallback_kwargs)
 
 
 def _resolve_reader(

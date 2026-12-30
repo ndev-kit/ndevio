@@ -818,6 +818,45 @@ class TestExplicitReaderParameter:
         # Should have fallen back to bioio's default
         assert img.reader.name == 'bioio_ome_tiff'
 
+    @pytest.mark.parametrize('as_list', [False, True])
+    def test_explicit_reader_without_chunk_dims(
+        self, make_ome_zarr, serve_directory, as_list: bool
+    ):
+        """A reader that doesn't take ``chunk_dims`` still opens the image.
+
+        The URL has no extension, so bioio can't pick the reader itself and
+        hide a failure of the explicit one.
+        """
+        from bioio_ome_zarr import Reader as ZarrReader
+
+        store = make_ome_zarr('0.4')
+        store.rename(store.with_name('0'))
+        url = f'{serve_directory(store.parent)}/0'
+
+        img = nImage(url, reader=[ZarrReader] if as_list else ZarrReader)
+
+        assert isinstance(img.reader, ZarrReader)
+        assert img.shape == (1, 2, 1, 16, 16)
+
+    def test_mixed_reader_list_keeps_plane_chunks(self, resources_dir: Path):
+        """One reader without ``chunk_dims`` doesn't drop it for the others."""
+        from bioio_ome_zarr import Reader as ZarrReader
+        from bioio_tifffile import Reader as TifffileReader
+
+        img = nImage(
+            resources_dir / 'cells3d2ch_legacy.tiff',
+            reader=[ZarrReader, TifffileReader],
+        )
+
+        assert isinstance(img.reader, TifffileReader)
+        assert img.dims.Z > 1
+        assert img.dask_data.chunksize[2] == 1
+
+    def test_empty_reader_list_raises(self, resources_dir: Path):
+        """An empty list is an error, not a request for the default reader."""
+        with pytest.raises(TypeError, match='non-empty sequence'):
+            nImage(resources_dir / 'cells3d2ch_legacy.tiff', reader=[])
+
 
 class TestFitsInMemory:
     """Tests for nImage._fits_in_memory memory-loading policy."""
