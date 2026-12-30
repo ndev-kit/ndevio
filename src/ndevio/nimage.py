@@ -579,7 +579,13 @@ class nImage(BioImage):
             data = label.levels
             if not self._is_remote and self._fits_in_memory(data[0].nbytes):
                 # napari can only paint on a single level, in memory.
-                data = np.asarray(data[0])
+                try:
+                    data = np.asarray(data[0])
+                except Exception as e:  # noqa: BLE001 - e.g. a damaged chunk
+                    logger.warning(
+                        'Skipping label image %r: %s', label.name, e
+                    )
+                    continue
             elif len(data) > 1:
                 kind = 'Remote' if self._is_remote else 'Large'
                 self._notes.append(f'{kind} multiscale labels are read-only.')

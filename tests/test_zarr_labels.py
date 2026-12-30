@@ -257,3 +257,15 @@ def test_a_bad_label_does_not_stop_the_rest(make_store, caplog):
     assert names == ['nuclei', 'cells']
     assert 'gone' in caplog.text
     assert 'must be integers' in caplog.text
+
+
+def test_a_damaged_label_does_not_stop_the_rest(make_store, caplog):
+    path = make_store({'broken': (LABELS, {}), 'nuclei': (LABELS, {})})
+    for chunk in (path / 'labels' / 'broken' / '0' / 'c').rglob('*'):
+        if chunk.is_file():
+            chunk.write_bytes(b'not a chunk')
+
+    kinds = [kind for _, _, kind in nImage(path).get_layer_data_tuples()]
+
+    assert kinds == ['image', 'image', 'labels']
+    assert "Skipping label image 'broken'" in caplog.text
