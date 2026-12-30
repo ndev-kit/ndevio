@@ -96,7 +96,7 @@ def napari_reader_function(
     from .nimage import nImage
 
     try:
-        img = nImage(path)  # nImage handles preferred reader and fallback
+        img = nImage(path)  # bioio picks the reader
     except UnsupportedFileFormatError:
         # Try to open plugin installer widget
         # If no viewer available, this will re-raise

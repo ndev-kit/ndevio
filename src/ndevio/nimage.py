@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from bioio import BioImage
 
@@ -43,8 +43,9 @@ class nImage(BioImage):
         Image to be loaded. Can be a path to an image file, a numpy array,
         or an xarray DataArray.
     reader : type[Reader] | Sequence[type[Reader]], optional
-        Reader class or priority list of readers. If not provided, bioio's
-        default deterministic reader priority is used.
+        Reader class or priority list of readers. No other reader is tried
+        if these can't read the image. If not provided, bioio's default
+        deterministic reader priority is used.
     **kwargs
         Additional arguments passed to BioImage.
 
@@ -96,21 +97,21 @@ class nImage(BioImage):
         if isinstance(image, str):
             image = image.rstrip('/')
 
-        init_kwargs, fallback_kwargs = _prepare_bioimage_init_kwargs(kwargs)
-        resolved_reader = _resolve_reader(image, reader)
-
         try:
-            _initialize_bioimage(
-                self,
-                image=image,
-                resolved_reader=resolved_reader,
-                init_kwargs=init_kwargs,
-                fallback_kwargs=fallback_kwargs,
-            )
+            super().__init__(image, reader=reader, **kwargs)
         except UnsupportedFileFormatError:
-            if isinstance(image, str | Path):
+            # With an explicit reader, bioio's error already says what failed.
+            if reader is None and isinstance(image, str | Path):
                 raise_unsupported_with_suggestions(image)
             raise
+
+        # Load one YX plane per dask task by default, so moving through Z
+        # doesn't load the whole volume.  This is set here and not passed to
+        # __init__, because bioio has only now picked the reader, and not every
+        # reader takes chunk_dims (OME-Zarr uses the chunks in the file).
+        # Setting it now is in time: readers use it when they load data.
+        if 'chunk_dims' not in kwargs and hasattr(self.reader, 'chunk_dims'):
+            self.reader.chunk_dims = ['Y', 'X']
 
         # Instance state
         self._reference_xarray = None
@@ -664,93 +665,3 @@ def _orient_samples(data: xr.DataArray) -> xr.DataArray:
     )
     dims.insert(first_spatial, SAMPLES_DIM)
     return data.transpose(*dims)
-
-
-def _prepare_bioimage_init_kwargs(
-    kwargs: dict[str, Any],
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Build BioImage init kwargs and a fallback without chunk_dims."""
-    # Default to per-plane chunks so each Z/T slice is a separate dask
-    # task (~one TIFF page) rather than the entire ZYX volume.
-    # bioio's DEFAULT_CHUNK_DIMS includes Z, meaning each (T,C) pair is
-    # one giant task and every Z-slice navigation decompresses the full
-    # volume. ["Y", "X"] gives O(Z) tasks with ~1 page per compute.
-    init_kwargs = {
-        **kwargs,
-        'chunk_dims': kwargs.get('chunk_dims', ['Y', 'X']),
-    }
-    fallback_kwargs = {
-        k: v for k, v in init_kwargs.items() if k != 'chunk_dims'
-    }
-    return init_kwargs, fallback_kwargs
-
-
-def _initialize_bioimage(
-    instance: BioImage,
-    *,
-    image: ImageLike,
-    resolved_reader: type[Reader] | Sequence[type[Reader]] | None,
-    init_kwargs: dict[str, Any],
-    fallback_kwargs: dict[str, Any],
-) -> None:
-    """Initialize BioImage with preferred-reader fallback to default.
-
-    Tries ``chunk_dims=['Y','X']`` for per-plane chunking, falling back to
-    the reader's default chunking if ``chunk_dims`` is not supported.
-    If a preferred reader is given but cannot read the file, falls back to
-    BioImage's automatic reader selection.
-    """
-    from bioio_base.exceptions import UnsupportedFileFormatError
-
-    def _init(reader: type[Reader] | Sequence[type[Reader]] | None) -> None:
-        """Initialize with chunk_dims, silently falling back without it."""
-        try:
-            BioImage.__init__(
-                instance, image=image, reader=reader, **init_kwargs
-            )
-        except TypeError as exc:
-            if 'chunk_dims' not in str(exc):
-                raise
-            BioImage.__init__(
-                instance, image=image, reader=reader, **fallback_kwargs
-            )
-
-    if resolved_reader is not None:
-        try:
-            _init(resolved_reader)
-            return
-        except UnsupportedFileFormatError:
-            pass
-
-    _init(None)
-
-
-def _resolve_reader(
-    image: ImageLike,
-    explicit_reader: type[Reader] | Sequence[type[Reader]] | None,
-) -> type[Reader] | Sequence[type[Reader]] | None:
-    """Resolve the reader to use for an image.
-
-    An explicit reader (passed to ``nImage.__init__``) is honored as-is;
-    otherwise ``None`` is returned and bioio selects the reader using its
-    default plugin priority.
-
-    Note that a settings-driven "preferred reader" was previously consulted
-    here, but that dynamic setting cannot be expressed as an npe2
-    ``ConfigurationContribution`` and was removed — bioio handles reader
-    priority and fallback internally (see bioio#162).
-
-    Parameters
-    ----------
-    image : ImageLike
-        The image to resolve a reader for.
-    explicit_reader : type[Reader] | Sequence[type[Reader]] | None
-        Explicit reader class(es) passed by user.
-
-    Returns
-    -------
-    type[Reader] | Sequence[type[Reader]] | None
-        The reader to use, or None to let bioio choose.
-
-    """
-    return explicit_reader
