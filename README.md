@@ -175,7 +175,7 @@ Preferences dialog.
 
 ### Multi-channel Images
 
-Multi-channel images are **always split** into individual layers (one per channel), using channel names from metadata when available. Images are added with colorblind-friendly colormaps.
+Multi-channel images are **always split** into individual layers (one per channel), using channel names from metadata when available. Images take the channel colors stored in OME-Zarr and OME-TIFF files, and otherwise colorblind-friendly colormaps.
 
 ### Mosaic/Tiled Images
 
