@@ -172,6 +172,42 @@ def test_colors_stored_with_the_labels(make_store):
     np.testing.assert_allclose(layer.get_color(70000), (0.5, 0.5, 0.5, 1))
 
 
+def test_colors_out_of_range_are_ignored(make_store):
+    colors = [
+        {'label-value': 1, 'rgba': [255, 0, 0, 255]},
+        {'label-value': 2, 'rgba': [-1, 0, 0, 255]},
+        {'label-value': 3, 'rgba': [0, 65535, 0, 255]},
+    ]
+    path = make_store(
+        {'nuclei': (LABELS, {'image-label': {'colors': colors}})}
+    )
+
+    ((data, kwargs),) = _labels(path)
+
+    layer = Layer.create(data, kwargs, 'labels')
+    np.testing.assert_allclose(layer.get_color(1), (1, 0, 0, 1))
+    for value in (2, 3):
+        np.testing.assert_allclose(layer.get_color(value), (0.5, 0.5, 0.5, 1))
+
+
+def test_colors_that_need_numba_say_so_without_it(make_store, monkeypatch):
+    """napari can't draw them, and the labels would not open at all."""
+    monkeypatch.setattr('ndevio.utils._zarr_labels.find_spec', lambda _: None)
+    colors = [
+        {'label-value': 1, 'rgba': [255, 0, 0, 255]},
+        {'label-value': 70000, 'rgba': [0, 0, 255, 255]},
+    ]
+    path = make_store(
+        {'nuclei': (LABELS, {'image-label': {'colors': colors}})}
+    )
+    img = nImage(path)
+
+    data, kwargs, kind = img.get_layer_data_tuples()[-1]
+
+    Layer.create(data, kwargs, kind)
+    assert img._notes == ['Install numba to see the stored label colors.']
+
+
 def test_labels_stored_in_one_color_use_the_cycle(make_store):
     """Otherwise labels that touch can't be told apart."""
     gray = [128, 128, 128, 128]

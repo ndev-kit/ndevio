@@ -592,17 +592,7 @@ class nImage(BioImage):
             elif len(data) > 1:
                 kind = 'Remote' if self._is_remote else 'Large'
                 self._notes.append(f'{kind} multiscale labels are read-only.')
-            colormap = {
-                None: (0.5, 0.5, 0.5, 1.0),  # labels without a colour
-                0: (0.0, 0.0, 0.0, 0.0),
-                **label.colors,
-            }
-            # In a single colour, labels that touch can't be told apart.
-            use_stored = label.colors and not label.is_one_color
-            if label.is_one_color:
-                self._notes.append(
-                    "Labels stored in one color use napari's colors."
-                )
+            colormap = label.colormap(self._notes)
             tuples.append(
                 build_layer_tuple(
                     data,
@@ -618,9 +608,7 @@ class nImage(BioImage):
                             label.axis_labels, label.units, strict=True
                         )
                     ),
-                    extra_kwargs={'colormap': colormap}
-                    if use_stored
-                    else None,
+                    extra_kwargs={'colormap': colormap} if colormap else None,
                 )
             )
         return tuples

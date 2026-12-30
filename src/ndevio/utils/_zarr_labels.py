@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from importlib.util import find_spec
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -17,6 +18,9 @@ if TYPE_CHECKING:
     import zarr
 
 logger = logging.getLogger(__name__)
+
+# The highest label value that napari can give its own colour without numba.
+_MAX_WITHOUT_NUMBA = 2**16
 
 
 @dataclass
@@ -30,11 +34,28 @@ class LabelImage:
     units: tuple[str | None, ...]
     colors: dict[int, tuple[float, ...]]  # label value to RGBA, 0 to 1
 
-    @property
-    def is_one_color(self) -> bool:
-        """Whether several labels have a colour, and it is always the same."""
+    def colormap(
+        self, notes: list[str]
+    ) -> dict[int | None, tuple[float, ...]] | None:
+        """The stored colours as a napari colormap, or None for napari's own.
+
+        Stored colours that are not used are explained in *notes*.
+        """
+        if not self.colors:
+            return None
         colors = [c for value, c in self.colors.items() if value != 0]
-        return len(colors) > 1 and len(set(colors)) == 1
+        if len(colors) > 1 and len(set(colors)) == 1:
+            # Labels that touch couldn't be told apart.
+            notes.append("Labels stored in one color use napari's colors.")
+            return None
+        if max(self.colors) > _MAX_WITHOUT_NUMBA and not find_spec('numba'):
+            notes.append('Install numba to see the stored label colors.')
+            return None
+        return {
+            None: (0.5, 0.5, 0.5, 1.0),  # labels without a colour
+            0: (0.0, 0.0, 0.0, 0.0),
+            **self.colors,
+        }
 
 
 def read_labels(
@@ -141,7 +162,9 @@ def _colors(image_label: Any) -> dict[int, tuple[float, ...]]:
         for entry in image_label.get('colors') or []:
             try:
                 r, g, b, a = (c / 255 for c in entry['rgba'])
-                colors[int(entry['label-value'])] = (r, g, b, a)
+                value = int(entry['label-value'])
             except (KeyError, TypeError, ValueError):
                 continue  # 'rgba' is optional
+            if all(0 <= c <= 1 for c in (r, g, b, a)):
+                colors[value] = (r, g, b, a)
     return colors
