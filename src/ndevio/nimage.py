@@ -581,6 +581,8 @@ class nImage(BioImage):
                 0: (0.0, 0.0, 0.0, 0.0),
                 **label.colors,
             }
+            # In a single colour, labels that touch can't be told apart.
+            use_stored = label.colors and not label.is_one_color
             tuples.append(
                 build_layer_tuple(
                     data,
@@ -590,9 +592,9 @@ class nImage(BioImage):
                     scale=label.scale,
                     axis_labels=label.axis_labels,
                     units=label.units,
-                    extra_kwargs=(
-                        {'colormap': colormap} if label.colors else None
-                    ),
+                    extra_kwargs={'colormap': colormap}
+                    if use_stored
+                    else None,
                 )
             )
         return tuples

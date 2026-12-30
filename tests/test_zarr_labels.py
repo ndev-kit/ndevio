@@ -156,6 +156,24 @@ def test_colors_stored_with_the_labels(make_store):
     np.testing.assert_allclose(layer.get_color(70000), (0.5, 0.5, 0.5, 1))
 
 
+def test_labels_stored_in_one_color_use_the_cycle(make_store):
+    """Otherwise labels that touch can't be told apart."""
+    gray = [128, 128, 128, 128]
+    colors = [
+        {'label-value': 0, 'rgba': [0, 0, 0, 0]},
+        {'label-value': 1, 'rgba': gray},
+        {'label-value': 70000, 'rgba': gray},
+    ]
+    path = make_store(
+        {'nuclei': (LABELS, {'image-label': {'colors': colors}})}
+    )
+
+    ((data, kwargs),) = _labels(path)
+
+    layer = Layer.create(data, kwargs, 'labels')
+    assert not np.allclose(layer.get_color(1), layer.get_color(70000))
+
+
 def test_a_bad_label_does_not_stop_the_rest(make_store, caplog):
     path = make_store(
         {

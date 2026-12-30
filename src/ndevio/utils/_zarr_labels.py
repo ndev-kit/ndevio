@@ -30,6 +30,12 @@ class LabelImage:
     units: tuple[str | None, ...]
     colors: dict[int, tuple[float, ...]]  # label value to RGBA, 0 to 1
 
+    @property
+    def is_one_color(self) -> bool:
+        """Whether several labels have a colour, and it is always the same."""
+        colors = [c for value, c in self.colors.items() if value != 0]
+        return len(colors) > 1 and len(set(colors)) == 1
+
 
 def read_labels(
     root: zarr.Group, image_dims: Sequence[str]
