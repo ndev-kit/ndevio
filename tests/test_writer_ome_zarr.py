@@ -654,7 +654,6 @@ class TestReplacingAStore:
             layers = [_image(zarr.open_array(path / 'labels/nuclei/0'), 'a')]
 
         with pytest.raises(FileExistsError, match='Save under another name'):
-            # pyrefly: ignore[bad-argument-type]  # LayerDataTuple is any tuple
             write_layers_to_ome_zarr(str(path), layers, overwrite=True)
 
         image, labels = nImage(path).get_layer_data_tuples()
@@ -731,7 +730,6 @@ class TestReplacingAStore:
         layers = nImage(first).get_layer_data_tuples()
 
         for _ in range(2):
-            # pyrefly: ignore[bad-argument-type]  # LayerDataTuple is any tuple
             write_layers_to_ome_zarr(str(second), layers, overwrite=True)
 
         np.testing.assert_array_equal(_level0(layers[0][0]), stack)
@@ -1318,7 +1316,6 @@ class TestLabelNames:
         )
         write_layers_to_ome_zarr(
             str(second),
-            # pyrefly: ignore[bad-argument-type]  # LayerDataTuple is any tuple
             nImage(first).get_layer_data_tuples(),
         )
         assert list(nImage(second).channel_names) == ['DAPI']

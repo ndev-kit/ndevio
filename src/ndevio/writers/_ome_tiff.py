@@ -55,7 +55,7 @@ _Unit = TypeVar('_Unit', bound=Enum)
 
 def write_layers_to_ome_tiff(
     path: str | Path,
-    layer_data: list[FullLayerData],
+    layer_data: Sequence[FullLayerData],
     *,
     overwrite: bool = False,
 ) -> list[str]:
@@ -108,7 +108,7 @@ def write_layers_to_ome_tiff(
 
 
 def napari_write_ome_tiff(
-    path: str, layer_data: list[FullLayerData]
+    path: str, layer_data: Sequence[FullLayerData]
 ) -> list[str]:
     """Save from napari, which replaces a file that is already there."""
     return write_layers_to_ome_tiff(path, layer_data, overwrite=True)
@@ -153,7 +153,7 @@ def write_ome_tiff(
         os.replace(new, path)
 
 
-def _write_layers(path: Path, layer_data: list[FullLayerData]) -> None:
+def _write_layers(path: Path, layer_data: Sequence[FullLayerData]) -> None:
     if any((attrs or {}).get('rgb') for _, attrs, _ in layer_data):
         if len(layer_data) > 1:
             raise SaveNormalizationError(
@@ -305,7 +305,9 @@ def _ome_unit(units: type[_Unit], unit: str) -> _Unit:
     )
 
 
-def _refuse_if_read_from(path: Path, layer_data: list[FullLayerData]) -> None:
+def _refuse_if_read_from(
+    path: Path, layer_data: Sequence[FullLayerData]
+) -> None:
     """Refuse to replace a file that a layer opens each time it draws.
 
     The layer would then show the new file's data, or fail.

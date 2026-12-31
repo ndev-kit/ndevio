@@ -67,7 +67,7 @@ class LayerSaveSpec:
 
 
 def normalize_layer_data(
-    layer_data: list[FullLayerData],
+    layer_data: Sequence[FullLayerData],
 ) -> list[LayerSaveSpec]:
     """Normalize a list of FullLayerData tuples into LayerSaveSpec objects.
 
@@ -89,7 +89,7 @@ def normalize_layer_data(
 
 
 def _with_short_names(
-    layer_data: list[FullLayerData],
+    layer_data: Sequence[FullLayerData],
 ) -> list[FullLayerData]:
     """Name layers ``'DAPI'``, not ``'DAPI :: 0 :: Image :: cells.ome'``.
 
