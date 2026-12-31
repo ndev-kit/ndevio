@@ -60,7 +60,6 @@ from ._layers import (
 if TYPE_CHECKING:
     import dask.array as da
     import zarr
-    from bioio_ome_zarr.writers import OMEZarrWriter
 
 logger = logging.getLogger(__name__)
 
@@ -498,7 +497,6 @@ def _write_root_image(
     Returns the shape of each level, without the channel axis.
     """
     import dask.array as da
-    from bioio_ome_zarr.writers import Channel, OMEZarrWriter
 
     first = specs[0]
     # NGFF orders axes time, channel, space.
@@ -515,30 +513,25 @@ def _write_root_image(
     ]
     if len(levels) == 1 and first.layer_type == 'image':
         levels = _with_smaller_levels(levels[0])
-    dtype = levels[0].dtype
-    level_shapes = [(*x.shape[:c], *x.shape[c + 1 :]) for x in levels]
     channels = [
-        Channel(
-            label=spec.name,
-            color=spec.color or _FALLBACK_COLORS[i % len(_FALLBACK_COLORS)],
-            active=spec.visible,
-            window=_window(spec, dtype),
-        )
+        {
+            'label': spec.name,
+            'color': spec.color or _FALLBACK_COLORS[i % len(_FALLBACK_COLORS)],
+            'active': spec.visible,
+            'window': _window(spec, levels[0].dtype),
+        }
         for i, spec in enumerate(specs)
     ]
-    writer = OMEZarrWriter(
-        store=path,
-        level_shapes=[with_channel(s, len(specs)) for s in level_shapes],
-        dtype=dtype,
-        zarr_format=3,
-        image_name=image_name,
+    _write_multiscale(
+        path,
+        levels,
+        name=image_name,
+        axes=with_channel(first.axis_labels, 'C'),
+        units=with_channel(first.units, None),
+        scale=with_channel(first.scale, 1.0),
         channels=channels,
-        axes_names=with_channel((a.lower() for a in first.axis_labels), 'c'),
-        axes_units=with_channel(first.units, None),
-        physical_pixel_size=with_channel(first.scale, 1.0),
     )
-    _write_levels(writer, levels)
-    return level_shapes
+    return [(*x.shape[:c], *x.shape[c + 1 :]) for x in levels]
 
 
 def _write_label(
@@ -549,21 +542,6 @@ def _write_label(
     zarr_format: int = 3,
 ) -> None:
     """Write one image-label.  *image* is where its image is, if it has one."""
-    import zarr
-    from bioio_ome_zarr.writers import OMEZarrWriter
-
-    writer = OMEZarrWriter(
-        store=path,
-        level_shapes=[level.shape for level in levels],
-        dtype=levels[0].dtype,
-        zarr_format=zarr_format,
-        image_name=spec.name,
-        axes_names=[a.lower() for a in spec.axis_labels],
-        axes_units=list(spec.units),
-        physical_pixel_size=list(spec.scale),
-    )
-    _write_levels(writer, levels)
-
     image_label: dict[str, Any] = {'version': NGFF_VERSIONS[zarr_format]}
     if image:
         image_label['source'] = {'image': image}
@@ -572,12 +550,16 @@ def _write_label(
             {'label-value': value, 'rgba': list(rgba)}
             for value, rgba in sorted(spec.label_colors.items())
         ]
-    group = zarr.open_group(path, mode='r+')
-    attrs = group.attrs.asdict()
-    ome = attrs.get('ome', attrs)
-    ome.pop('omero', None)  # a label image has no rendering channels
-    ome['image-label'] = image_label
-    group.attrs.put(attrs)
+    _write_multiscale(
+        path,
+        levels,
+        name=spec.name,
+        axes=spec.axis_labels,
+        units=spec.units,
+        scale=spec.scale,
+        image_label=image_label,
+        zarr_format=zarr_format,
+    )
 
 
 def _with_smaller_levels(image: da.Array) -> list[da.Array]:
@@ -605,45 +587,63 @@ def _with_smaller_levels(image: da.Array) -> list[da.Array]:
     return levels
 
 
-def _write_levels(writer: OMEZarrWriter, levels: list[da.Array]) -> None:
-    """Fill the arrays that bioio-ome-zarr made, chunk by chunk.
+def _write_multiscale(
+    path: str,
+    levels: list[da.Array],
+    *,
+    name: str,
+    axes: Iterable[str],
+    units: Iterable[str | None],
+    scale: Iterable[float],
+    channels: Iterable[dict[str, Any]] = (),
+    image_label: dict[str, Any] | None = None,
+    zarr_format: int = 3,
+) -> None:
+    """Write one image group.  Only this uses the bioio-ome-zarr writer.
 
-    Its own functions make every level from the first, a block at a time,
-    which moves pixels when the sizes don't divide evenly.
+    That makes the arrays and most of the metadata.  Its own functions for
+    pixels make every level from the first, a block at a time, which moves
+    pixels when the sizes don't divide evenly.
     """
     import dask.array as da
+    from bioio_ome_zarr.writers import Channel, OMEZarrWriter
 
+    writer = OMEZarrWriter(
+        store=path,
+        level_shapes=[level.shape for level in levels],
+        dtype=levels[0].dtype,
+        zarr_format=zarr_format,
+        image_name=name,
+        channels=[Channel(**channel) for channel in channels],
+        axes_names=[axis.lower() for axis in axes],
+        axes_units=list(units),
+        physical_pixel_size=list(scale),
+    )
     writer.initialize()
-    _say_where_levels_are(writer.store)
+
+    attrs = writer.root.attrs.asdict()
+    ome = attrs.get('ome', attrs)  # NGFF 0.4 has its keys at the top level
+    # A pixel's position is its center, also in napari.  The first pixel of a
+    # smaller level covers several, so its center is further from the corner.
+    full, *smaller = (
+        dataset['coordinateTransformations']
+        for dataset in ome['multiscales'][0]['datasets']
+    )
+    for steps in smaller:
+        pairs = zip(steps[0]['scale'], full[0]['scale'], strict=True)
+        shift = [(size - size_0) / 2 for size, size_0 in pairs]
+        steps.append({'type': 'translation', 'translation': shift})
+    if image_label:
+        ome.pop('omero', None)  # a label image has no rendering channels
+        ome['image-label'] = image_label
+    writer.root.attrs.put(attrs)
+
     # No two tasks share a chunk of the file, so they need no lock.
     chunked = [
         level.astype(array.dtype).rechunk(array.chunks)
         for level, array in zip(levels, writer.datasets, strict=True)
     ]
     da.store(chunked, writer.datasets, lock=False)
-
-
-def _say_where_levels_are(path: str) -> None:
-    """Add the position of each smaller level, which bioio-ome-zarr leaves out.
-
-    A pixel's position is its center.  The first pixel of a level covers
-    several of level 0, so its center is further from the corner.  napari
-    draws the levels of a layer in the same way.
-    """
-    import zarr
-
-    group = zarr.open_group(path, mode='r+')
-    attrs = group.attrs.asdict()
-    (multiscale,) = attrs.get('ome', attrs)['multiscales']
-    full, *smaller = (
-        dataset['coordinateTransformations']
-        for dataset in multiscale['datasets']
-    )
-    for steps in smaller:
-        pairs = zip(steps[0]['scale'], full[0]['scale'], strict=True)
-        shift = [(size - size_0) / 2 for size, size_0 in pairs]
-        steps.append({'type': 'translation', 'translation': shift})
-    group.attrs.put(attrs)
 
 
 def _nearest(data: da.Array, shape: tuple[int, ...]) -> da.Array:
