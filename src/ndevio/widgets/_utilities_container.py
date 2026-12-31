@@ -800,7 +800,11 @@ class UtilitiesContainer(ScrollableContainer):
         layers: Layer | list[Layer],
     ) -> np.ndarray:
         """Concatenate the image data from the selected layers."""
+        from napari.layers import Layer
         from napari.layers import Shapes as ShapesLayer
+
+        if isinstance(layers, Layer):
+            layers = [layers]
 
         if any(isinstance(layer, ShapesLayer) for layer in layers):
             shape_to_label_dim = self._get_dims_for_shape_layer()

@@ -749,3 +749,12 @@ def test_files_can_be_cleared(resources_dir: Path) -> None:
     container._files.value = resources_dir / 'cells3d2ch_legacy.tiff'
     container._files.value = ()
     assert container._files.value == ()
+
+
+def test_concatenate_a_single_layer(
+    make_napari_viewer: Callable[..., Viewer],
+) -> None:
+    viewer = make_napari_viewer()
+    layer: Any = viewer.add_image(image_2d)
+    data = UtilitiesContainer(viewer).concatenate_layers(layer)
+    np.testing.assert_array_equal(data, image_2d[np.newaxis])
