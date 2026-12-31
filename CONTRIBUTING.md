@@ -4,6 +4,8 @@ Start with the [ndev-kit contributing guide](https://github.com/ndev-kit/.github
 
 Tests that download sample data are marked `network`. To skip them, run `pytest -m "not network"`.
 
+Types are checked with [pyrefly](https://pyrefly.org): run `uv run pyrefly check`. Every function needs annotations. To ignore an error, put `# pyrefly: ignore[error-name]` on the line above it, with the reason.
+
 ## Code Architecture
 
 ### Mature Patterns

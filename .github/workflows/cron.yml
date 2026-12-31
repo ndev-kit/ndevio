@@ -26,3 +26,4 @@ jobs:
       issues: write # report failures
     with:
       package: ndevio # includes the tests that download sample data
+      typing: true
