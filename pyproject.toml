@@ -129,7 +129,6 @@ project-excludes = [
     "src/ndevio/_napari_reader.py",
     "src/ndevio/_settings.py",
     "src/ndevio/_version.py",
-    "src/ndevio/bioio_plugins/_bioformats2raw.py",
     "src/ndevio/bioio_plugins/_installer.py",
     "src/ndevio/bioio_plugins/_manager.py",
     "src/ndevio/bioio_plugins/_utils.py",

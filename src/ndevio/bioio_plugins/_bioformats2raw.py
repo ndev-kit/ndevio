@@ -11,7 +11,6 @@ https://ngff.openmicroscopy.org/0.5/#bf2raw
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from xml.etree import ElementTree
@@ -20,10 +19,11 @@ import zarr
 from bioio_base import io
 from bioio_ome_zarr import Reader as OmeZarrReader
 
-from ._compatibility import apply_ome_zarr_compat_patches
+from ..utils._zarr_groups import ome_attrs, subgroup
+from ._compatibility import apply_ome_zarr_compat_patches, multiscales_of
 
 if TYPE_CHECKING:
-    from bioio_base.types import PathLike
+    from bioio_base.types import ImageLike, PathLike
     from fsspec import AbstractFileSystem
     from ome_types import OME
 
@@ -53,10 +53,10 @@ def reader_for(
             return reader_for(image, {**fs_kwargs, 'anon': True})
         logger.debug('Could not open %s: %s', image, e)
         return None
-    return Reader if LAYOUT_KEY in _ome_attrs(root) else OmeZarrReader
+    return Reader if LAYOUT_KEY in ome_attrs(root) else OmeZarrReader
 
 
-def no_images_message(image: PathLike, metadata: Any) -> str:
+def no_images_message(image: ImageLike, metadata: Any) -> str:
     """Why a store that bioio opened has nothing to show."""
     attrs = getattr(metadata, 'attributes', {})
     if 'plate' in attrs.get('ome', attrs):
@@ -74,7 +74,7 @@ class Reader(OmeZarrReader):
     A plate has no scenes.
     """
 
-    _ome_metadata: OME | None = None
+    _original_ome: OME | None = None
 
     def __init__(
         self, image: PathLike, fs_kwargs: dict[str, Any] | None = None
@@ -92,7 +92,7 @@ class Reader(OmeZarrReader):
         if self._scenes:
             self._open_image()
 
-    def _read_ome_xml(self) -> bytes | None:
+    def _read_ome_xml(self) -> str | bytes | None:
         """The metadata of the original file, which is optional."""
         try:
             return self._fs.cat_file(f'{self._path}/OME/METADATA.ome.xml')
@@ -108,11 +108,11 @@ class Reader(OmeZarrReader):
         """
         if self._ome_xml is None:
             raise NotImplementedError('This store has no OME metadata.')
-        if self._ome_metadata is None:
+        if self._original_ome is None:
             from ome_types import from_xml
 
-            self._ome_metadata = from_xml(self._ome_xml)
-        return self._ome_metadata
+            self._original_ome = from_xml(self._ome_xml)
+        return self._original_ome
 
     def set_scene(self, scene_id: str | int) -> None:
         """Switch to another image, or stay on this one if that fails."""
@@ -136,7 +136,7 @@ class Reader(OmeZarrReader):
         apply_ome_zarr_compat_patches(image)
         self._zarr = image._zarr
         # bioio looks up the current scene in this.
-        self._multiscales_metadata = {index: image._multiscales_metadata[0]}
+        self._multiscales_metadata = {index: multiscales_of(image)[0]}
         self._channel_names = None
         self._current_resolution_level = 0
 
@@ -149,14 +149,7 @@ def _open_root(
     return fs, path, zarr.open_group(fs.get_mapper(path), mode='r')
 
 
-def _ome_attrs(group: zarr.Group) -> Mapping[str, Any]:
-    """OME-Zarr 0.5 nests its metadata under 'ome'; 0.4 does not."""
-    attrs = group.attrs.asdict()
-    ome = attrs.get('ome')
-    return ome if isinstance(ome, Mapping) else attrs
-
-
-def _image_names(ome_xml: bytes | None) -> list[str]:
+def _image_names(ome_xml: str | bytes | None) -> list[str]:
     try:
         root = ElementTree.fromstring(ome_xml or b'')
     except ElementTree.ParseError:
@@ -171,11 +164,11 @@ def _image_paths(root: zarr.Group, expected: int) -> list[str]:
     ``1``, ...  *expected* is how many the original metadata names: if that is
     right, it saves looking for each image over a slow connection.
     """
-    if 'plate' in _ome_attrs(root):
+    if 'plate' in ome_attrs(root):
         return []
     try:
-        series = _ome_attrs(root['OME']).get('series')
-    except KeyError:
+        series = ome_attrs(subgroup(root, 'OME')).get('series')
+    except (KeyError, TypeError):
         series = None
     if series:
         return [str(path) for path in series]
