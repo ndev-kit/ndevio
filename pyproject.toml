@@ -125,9 +125,7 @@ fix = true
 [tool.pyrefly]
 project-includes = ["src", "scripts"]
 project-excludes = [
-    "scripts/generate_napari_patterns.py",
     "src/ndevio/_version.py",
-    "src/ndevio/utils/helpers.py",
     "src/ndevio/widgets/_utilities_container.py",
 ]
 python-platform = "all"
