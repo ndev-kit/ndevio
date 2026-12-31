@@ -120,6 +120,7 @@ The `nImage` class extends [bioio]'s `BioImage` with napari-specific functionali
 ```python
 from ndevio import nImage
 from napari import Viewer
+from napari.layers import Layer
 
 # Load image with automatic metadata extraction
 img = nImage("path/to/image.czi")
@@ -138,7 +139,7 @@ print(img.layer_attrs.metadata)     # e.g., a dictionary containing the 1) full 
 # A convenience method to get napari LayerDataTuples with nImage metadata for napari
 viewer = Viewer()
 for ldt in img.get_layer_data_tuples():
-    viewer.add_layer(ldt)
+    viewer.add_layer(Layer.create(*ldt))
 ```
 
 ### Sample Data
