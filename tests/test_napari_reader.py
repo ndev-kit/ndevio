@@ -241,3 +241,13 @@ def test_missing_plugin_with_viewer_opens_installer(
 
     assert layers == []
     assert 'Install BioIO Plugin' in viewer.window._dock_widgets
+
+
+def test_many_scenes_without_viewer_says_what_to_do(
+    resources_dir: Path,
+) -> None:
+    """There is nowhere to put the scene widget."""
+    path = str(resources_dir / RGB_TIFF)
+
+    with pytest.raises(RuntimeError, match='open_all_scenes=True'):
+        napari_get_reader(path)(path)

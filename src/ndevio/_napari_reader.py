@@ -148,6 +148,12 @@ def _open_scene_container(path: PathLike, img: nImage) -> None:
     from .widgets._scene_widget import DELIMITER, nImageSceneWidget
 
     viewer = napari.current_viewer()
+    if viewer is None:
+        raise RuntimeError(
+            f'{path} has {len(img.scenes)} scenes, and there is no napari '
+            'viewer to choose one in. Pass open_first_scene_only=True or '
+            'open_all_scenes=True, or use nImage and its set_scene().'
+        )
     viewer.window.add_dock_widget(
         nImageSceneWidget(viewer, path, img),
         area='right',
