@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypedDict
 
 import numpy as np
 
@@ -21,6 +21,14 @@ _HEX_COLOR = re.compile(r'^#?([0-9a-fA-F]{6})$')
 _WHITE = '#ffffff'
 _BLACK = '#000000'
 _RGB = ['#ff0000', '#00ff00', '#0000ff']
+
+
+class ChannelDisplay(TypedDict, total=False):
+    """The napari layer kwargs that a file states for one channel."""
+
+    colormap: str
+    contrast_limits: tuple[float, float]
+    visible: bool
 
 
 def _full_range(dtype: Any) -> tuple[float, float]:
@@ -41,7 +49,7 @@ _UNCHOSEN_WINDOWS = {
 
 def display_from_omero(
     attrs: Mapping[str, Any] | None, dtype: Any, notes: list[str]
-) -> tuple[dict[str, Any], ...]:
+) -> tuple[ChannelDisplay, ...]:
     """Napari layer kwargs per channel, from an OME-Zarr group's attributes.
 
     Each dict holds only what the store states: ``colormap``,
@@ -74,7 +82,7 @@ def display_from_omero(
 
 def display_from_ome(
     ome: OME | None, scene_index: int, notes: list[str]
-) -> tuple[dict[str, Any], ...]:
+) -> tuple[ChannelDisplay, ...]:
     """Napari layer kwargs per channel, from the OME channel colours."""
     if ome is None or scene_index >= len(ome.images):
         return ()
@@ -92,7 +100,7 @@ def display_from_ome(
 
 def _with_colors(
     colors: list[str | None], notes: list[str]
-) -> list[dict[str, Any]]:
+) -> list[ChannelDisplay]:
     """One dict per channel.  White on all of them means nobody chose.
 
     Neither does black on any: napari would draw it as an inverted gray, whose
