@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from napari.types import LayerDataTuple
 
 from ndevio.sampledata._sample_data import (
     ndev_logo,
@@ -15,8 +16,8 @@ from ndevio.sampledata._sample_data import (
 
 
 def _validate_layer_data_tuples(
-    result: list, expected_layer_type: str | None = None
-):
+    result: list[LayerDataTuple], expected_layer_type: str | None = None
+) -> None:
     """Helper to validate LayerDataTuple structure.
 
     Parameters
@@ -56,21 +57,21 @@ def _validate_layer_data_tuples(
 class TestLocalSampleData:
     """Tests for sample data that loads from local files (no network)."""
 
-    def test_ndev_logo(self):
+    def test_ndev_logo(self) -> None:
         """Test loading ndev logo returns valid LayerDataTuples."""
         result = ndev_logo()
         _validate_layer_data_tuples(result, expected_layer_type='image')
         # Logo should be a single image layer
         assert len(result) == 1
 
-    def test_neuron_labels(self):
+    def test_neuron_labels(self) -> None:
         """Test loading neuron labels returns valid LayerDataTuples."""
         result = neuron_labels()
         _validate_layer_data_tuples(result, expected_layer_type='labels')
         # Should have 4 channels as separate label layers
         assert len(result) == 4
 
-    def test_neuron_labels_processed(self):
+    def test_neuron_labels_processed(self) -> None:
         """Test loading processed neuron labels returns valid LayerDataTuples."""
         result = neuron_labels_processed()
         _validate_layer_data_tuples(result, expected_layer_type='labels')
@@ -87,7 +88,7 @@ class TestNetworkSampleData:
         pytest -m "not network"
     """
 
-    def test_scratch_assay(self):
+    def test_scratch_assay(self) -> None:
         """Test loading scratch assay returns valid LayerDataTuples."""
         result = scratch_assay()
         _validate_layer_data_tuples(result)
@@ -98,14 +99,14 @@ class TestNetworkSampleData:
         assert 'image' in layer_types
         assert 'labels' in layer_types
 
-    def test_neocortex(self):
+    def test_neocortex(self) -> None:
         """Test loading neocortex returns valid LayerDataTuples."""
         result = neocortex()
         _validate_layer_data_tuples(result, expected_layer_type='image')
         # Should have 3 channels as separate image layers
         assert len(result) == 3
 
-    def test_neuron_raw(self):
+    def test_neuron_raw(self) -> None:
         """Test loading neuron raw returns valid LayerDataTuples."""
         result = neuron_raw()
         _validate_layer_data_tuples(result, expected_layer_type='image')
