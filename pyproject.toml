@@ -126,7 +126,6 @@ fix = true
 project-includes = ["src", "scripts"]
 project-excludes = [
     "scripts/generate_napari_patterns.py",
-    "src/ndevio/_napari_reader.py",
     "src/ndevio/_version.py",
     "src/ndevio/utils/helpers.py",
     "src/ndevio/widgets/_utilities_container.py",
