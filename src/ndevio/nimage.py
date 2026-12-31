@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import numpy as np
 from bioio import BioImage
 
 from .bioio_plugins._manager import raise_unsupported_with_suggestions
@@ -16,6 +17,7 @@ from .utils._layer_utils import (
     build_layer_tuple,
     resolve_layer_type,
 )
+from .utils._zarr_labels import LABELS_SKIPPED, read_labels
 
 if TYPE_CHECKING:
     import xarray as xr
@@ -118,6 +120,9 @@ class nImage(BioImage):
         self._layer_data = None
         self._layer_metadata = None
         self._use_dask_cache = None
+        # What the user may wonder about in the layers made last.  Short,
+        # because napari's popups cut off after some 50 characters.
+        self._notes: list[str] = []
         self._initialize_source_state(image)
 
         # Any compatibility warnings for old formats should be emitted at this point
@@ -171,8 +176,11 @@ class nImage(BioImage):
         self._layer_data = None
         self._layer_metadata = None
 
-    def _fits_in_memory(self) -> bool:
-        """Return True if the uncompressed image fits comfortably in RAM."""
+    def _fits_in_memory(self, nbytes: int | None = None) -> bool:
+        """Return True if *nbytes* fits comfortably in RAM.
+
+        The default is the uncompressed size of the image.
+        """
         if self.path is None:
             return True
 
@@ -183,7 +191,9 @@ class nImage(BioImage):
         max_bytes = float(get_ndevio_settings().reader.max_in_mem_gb) * 1e9
         available = int(virtual_memory().available)
         # xr.DataArray.nbytes = shape × dtype.itemsize — no IO, dask-safe
-        uncompressed = self.xarray_dask_data.nbytes
+        uncompressed = (
+            self.xarray_dask_data.nbytes if nbytes is None else nbytes
+        )
         return uncompressed <= max_bytes and uncompressed < 0.3 * available
 
     @property
@@ -343,11 +353,20 @@ class nImage(BioImage):
         return names + [str(i) for i in range(len(names), self.dims.C)]
 
     @property
+    def _base_layer_name(self) -> str:
+        """The scene-qualified path stem that every layer name ends with."""
+        parts: list[str] = []
+        if len(self.scenes) > 1 or self.current_scene != 'Image:0':
+            parts.extend([str(self.current_scene_index), self.current_scene])
+        parts.append(self.path_stem)
+        return ' :: '.join(parts)
+
+    @property
     def layer_names(self) -> list[str]:
         """Per-channel layer names for napari.
 
-        Returns one name per output layer — the same count as
-        :meth:`get_layer_data_tuples` returns tuples. The base name is the
+        Returns one name per channel (or one for RGB), without the label
+        images that :meth:`get_layer_data_tuples` adds. The base name is the
         scene-qualified :attr:`path_stem`; channel names are prepended using
         ``' :: '`` as a delimiter when present.
 
@@ -366,13 +385,7 @@ class nImage(BioImage):
         ['0 :: cells.ome']
 
         """
-        # Build scene-qualified base name
-        delim = ' :: '
-        parts: list[str] = []
-        if len(self.scenes) > 1 or self.current_scene != 'Image:0':
-            parts.extend([str(self.current_scene_index), self.current_scene])
-        parts.append(self.path_stem)
-        base_name = delim.join(parts)
+        base_name = self._base_layer_name
 
         # RGB (Samples dim): single layer, no channel prefix
         if self.is_rgb:
@@ -501,6 +514,9 @@ class nImage(BioImage):
         metadata. Automatically detects label layers from channel names
         containing keywords like 'label', 'mask', 'segmentation'.
 
+        Label images stored inside an OME-Zarr image are added after the
+        channels, as Labels layers.  The arguments below don't affect them.
+
         Parameters
         ----------
         layer_type : str, optional
@@ -544,6 +560,69 @@ class nImage(BioImage):
         https://napari.org/dev/plugins/building_a_plugin/guides.html
 
         """
+        self._notes = []
+        return [
+            *self._channel_layer_tuples(
+                layer_type, channel_types, channel_kwargs
+            ),
+            *self._label_layer_tuples(),
+        ]
+
+    def _label_layer_tuples(self) -> list[LayerDataTuple]:
+        """Labels layers for the label images inside an OME-Zarr image."""
+        root = getattr(self.reader, '_zarr', None)  # only bioio-ome-zarr
+        if root is None:
+            return []
+
+        image_units = dict(
+            zip(self.layer_axis_labels, self.layer_units, strict=True)
+        )
+        tuples = []
+        for label in read_labels(
+            root, self.reference_xarray.dims, self._notes
+        ):
+            data = label.levels
+            if not self._is_remote and self._fits_in_memory(data[0].nbytes):
+                # napari can only paint on a single level, in memory.
+                try:
+                    data = np.asarray(data[0])
+                except Exception as e:  # noqa: BLE001 - e.g. a damaged chunk
+                    logger.warning(
+                        'Skipping label image %r: %s', label.name, e
+                    )
+                    self._notes.append(LABELS_SKIPPED)
+                    continue
+            elif len(data) > 1:
+                kind = 'Remote' if self._is_remote else 'Large'
+                self._notes.append(f'{kind} multiscale labels are read-only.')
+            colormap = label.colormap(self._notes)
+            tuples.append(
+                build_layer_tuple(
+                    data,
+                    layer_type='labels',
+                    name=f'{label.name} :: {self._base_layer_name}',
+                    metadata=self.layer_metadata,
+                    scale=label.scale,
+                    axis_labels=label.axis_labels,
+                    # A layer without units makes napari drop everyone's.
+                    units=tuple(
+                        unit or image_units.get(axis)
+                        for axis, unit in zip(
+                            label.axis_labels, label.units, strict=True
+                        )
+                    ),
+                    extra_kwargs={'colormap': colormap} if colormap else None,
+                )
+            )
+        return tuples
+
+    def _channel_layer_tuples(
+        self,
+        layer_type: str | None,
+        channel_types: dict[str, str] | None,
+        channel_kwargs: dict[str, dict] | None,
+    ) -> list[LayerDataTuple]:
+        """One layer per channel (or one RGB layer) of the current scene."""
         ref = self.reference_xarray
         data = self.layer_data
         if layer_type is not None:
