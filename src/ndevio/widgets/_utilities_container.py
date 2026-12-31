@@ -642,6 +642,12 @@ class UtilitiesContainer(ScrollableContainer):
         self._results._on_value_change()
 
     @property
+    def _first_file(self) -> Path:
+        if not self._files.value:
+            raise ValueError('Select a file first.')
+        return self._files.value[0]
+
+    @property
     def p_sizes(self):
         """Get the physical pixel sizes."""
         from bioio_base.types import PhysicalPixelSizes
@@ -654,8 +660,10 @@ class UtilitiesContainer(ScrollableContainer):
 
     def update_save_directory(self):
         """Update the save directory based on the selected files."""
+        if not self._files.value:  # they were cleared
+            return
         if self._save_directory.value == self._default_save_directory:
-            self._save_directory.value = self._files.value[0].parent.parent
+            self._save_directory.value = self._first_file.parent.parent
 
     def _update_metadata_from_Image(
         self,
@@ -685,8 +693,10 @@ class UtilitiesContainer(ScrollableContainer):
         """Update self._save_name.value and metadata if selected."""
         from ndevio import nImage
 
-        self._save_name.value = str(self._files.value[0].stem)
-        img = nImage(self._files.value[0])
+        if not self._files.value:  # they were cleared
+            return
+        self._save_name.value = str(self._first_file.stem)
+        img = nImage(self._first_file)
 
         self._update_metadata_from_Image(
             img,
@@ -713,7 +723,7 @@ class UtilitiesContainer(ScrollableContainer):
             )
             from ndevio import nImage
 
-            img = nImage(self._files.value[0])
+            img = nImage(self._first_file)
             scene = re.sub(r'[^\w\s]', '-', img.current_scene)
             self._save_name.value = f'{self._save_name.value}_{scene}'
 
@@ -752,7 +762,7 @@ class UtilitiesContainer(ScrollableContainer):
 
         num_files = self._files.value.__len__()
 
-        first_file = self._files.value[0]
+        first_file = self._first_file
         parent_dir = first_file.parent
 
         files = list(parent_dir.glob(f'*{first_file.suffix}'))
@@ -852,6 +862,9 @@ class UtilitiesContainer(ScrollableContainer):
         """Save the selected files as OME-TIFF with threading."""
         from napari.qt import create_worker
 
+        if not self._files.value:
+            raise ValueError('Select a file first.')
+
         save_dir = self._determine_save_directory('ConcatenatedImages')
         save_directory = self._save_directory.value / save_dir
         save_name = self._save_name.value
@@ -901,8 +914,8 @@ class UtilitiesContainer(ScrollableContainer):
         if not self._files.value:
             return []
 
-        parent_dir = self._files.value[0].parent
-        suffix = self._files.value[0].suffix
+        parent_dir = self._first_file.parent
+        suffix = self._first_file.suffix
         num_files = len(self._files.value)
 
         all_files = os_sorted(list(parent_dir.glob(f'*{suffix}')))
@@ -946,7 +959,7 @@ class UtilitiesContainer(ScrollableContainer):
             p_sizes=self.p_sizes,
             log_file=save_directory / 'batch_concatenate.log.txt',
             log_header={
-                'Source Directory': str(self._files.value[0].parent),
+                'Source Directory': str(self._first_file.parent),
                 'Save Directory': str(save_directory),
                 'Files per Set': len(self._files.value),
                 'Total Sets': len(file_sets),
@@ -960,7 +973,7 @@ class UtilitiesContainer(ScrollableContainer):
 
         from ndevio import nImage
 
-        file_path = self._files.value[0]
+        file_path = self._first_file
         img = nImage(file_path)
 
         scenes = self._scenes_to_extract.value
