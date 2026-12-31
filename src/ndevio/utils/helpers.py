@@ -121,6 +121,7 @@ def get_channel_names(img: nImage | BioImage) -> list[str]:
     if 'S' in img.dims.order:
         return ['red', 'green', 'blue']
     # Ensure we have plain Python strings, not numpy string types
+    # pyrefly: ignore[unnecessary-type-conversion]
     return [str(c) for c in img.channel_names]
 
 
