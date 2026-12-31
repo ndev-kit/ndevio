@@ -732,3 +732,20 @@ def test_append_scene_from_a_layer_without_one(
 
     assert 'not opened with ndevio' in container._results.value
     assert container._save_name.value == ''
+
+
+@pytest.mark.parametrize(
+    'method',
+    ['select_next_images', 'save_scenes_ome_tiff', 'save_files_as_ome_tiff'],
+)
+def test_no_file_selected(method: str) -> None:
+    container = UtilitiesContainer()
+    with pytest.raises(ValueError, match='Select a file first'):
+        getattr(container, method)()
+
+
+def test_files_can_be_cleared(resources_dir: Path) -> None:
+    container = UtilitiesContainer()
+    container._files.value = resources_dir / 'cells3d2ch_legacy.tiff'
+    container._files.value = ()
+    assert container._files.value == ()
