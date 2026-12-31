@@ -15,10 +15,10 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Hashable, Iterable
 
     from bioio import BioImage
 
@@ -55,11 +55,11 @@ class LayerMetadata:
     axis_labels: tuple[str, ...]
     scale: tuple[float, ...]
     units: tuple[str | None, ...]
-    metadata: dict
+    metadata: dict[str, Any]
 
 
 def build_layer_metadata(
-    image: BioImage, dims: Sequence[str], *, rgb: bool = False
+    image: BioImage, dims: Iterable[Hashable], *, rgb: bool = False
 ) -> LayerMetadata:
     """Resolve napari layer metadata from a BioImage.
 
@@ -67,7 +67,7 @@ def build_layer_metadata(
     ----------
     image : BioImage
         The image to read physical metadata from (e.g. an ``nImage``).
-    dims : Sequence[str]
+    dims : iterable of str
         The squeezed dimension names of the layer data (e.g. from the
         reference xarray).
     rgb : bool
@@ -157,9 +157,9 @@ def _resolve_units(
     return tuple(_get_unit(dim) for dim in axis_labels)
 
 
-def _resolve_metadata(image: BioImage) -> dict:
+def _resolve_metadata(image: BioImage) -> dict[str, Any]:
     """Build the layer metadata dict, tolerating unparseable OME metadata."""
-    meta: dict = {
+    meta: dict[str, Any] = {
         'bioimage': image,
         'raw_image_metadata': image.metadata,
     }

@@ -133,8 +133,6 @@ project-excludes = [
     "src/ndevio/bioio_plugins/_manager.py",
     "src/ndevio/bioio_plugins/_utils.py",
     "src/ndevio/nimage.py",
-    "src/ndevio/utils/_layer_metadata.py",
-    "src/ndevio/utils/_layer_utils.py",
     "src/ndevio/utils/helpers.py",
     "src/ndevio/widgets/_plugin_install_widget.py",
     "src/ndevio/widgets/_scene_widget.py",
