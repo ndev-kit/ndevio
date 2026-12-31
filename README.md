@@ -150,7 +150,7 @@ These samples use the `nImage` API to demonstrate the metadata handling.
 
 - 2D neural cells in a dish imaged with 4 channels, with corresponding segmentation labels
 - 2D brain slice with 3 different transcription factor antibody stains
-- A single 2D+Time sample from a scratched retinal epithelial cell culture, including auto-detected labels in the same file.
+- A single 2D+Time sample from a scratched retinal epithelial cell culture, including labels in the same file.
 - the napari-ndev logo as a .png
 
 ## How ndevio Handles Images
@@ -188,9 +188,17 @@ Images with tiles (e.g., stitched acquisitions) are **automatically stitched tog
 RGB(A) images are currently added to the viewer as a single RGB(A) layer, according to napari conventions.
 RGB(A) images are identified by containing the Samples ('S') dimension by bioio, which nominally exists for images with the last (`-1`) dimension being of size 3 or 4.
 
-### Detection of Labels/Segmentation Layers
+### Labels
 
-If an image contains a channel name or file name suggestive of a labels layer, ndevio will add that channel as a labels layer in napari. Mixed image and label files are possible by having information in the channel names (e.g., `["DAPI", "DAPI-labels"]`).
+Files saved by ndevio (0.11 or newer) record which channels are labels, and those open as labels layers. Every other channel opens as an image: ndevio doesn't guess from the name of the file or channel. That includes label images from other software, and labels saved by an older ndevio, which didn't record it. To get labels from those:
+
+- in napari, right-click the layer and choose `Convert to Labels`, or
+- in Python, say which they are:
+
+```python
+nImage("cells_mask.tif").get_layer_data_tuples(layer_type="labels")
+nImage("cells.ome.tiff").get_layer_data_tuples(channel_types={"nuclei": "labels"})
+```
 
 Label images stored inside an OME-Zarr image (its `labels` group) are also added as labels layers, on top of the channels.
 

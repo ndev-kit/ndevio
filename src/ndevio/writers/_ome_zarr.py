@@ -22,7 +22,7 @@ labels layers          ``labels/<name>``, an image-label with the image's
 One labels layer saved alone is an image-label at the root.  The spec has no
 place for several without an image, so those are stacked as the channels of
 the root image.  An ``ndevio`` attribute records the layer type of each
-channel, so that nImage doesn't guess it from the names.
+channel, so that nImage opens them as labels.
 
 Labels layers saved to a store that holds an image are added to it, in the
 store's own version (NGFF 0.4 or 0.5).

@@ -1,8 +1,7 @@
 """Read which channels ndevio's writers saved as labels.
 
-OME can't say whether a channel is an image or labels, and a guess from its
-name can be wrong, so the writers add it: an ``ndevio`` attribute in OME-Zarr,
-an ``ndevio`` annotation in OME-TIFF.
+OME can't say whether a channel is an image or labels, so the writers add it:
+an ``ndevio`` attribute in OME-Zarr, an ``ndevio`` annotation in OME-TIFF.
 """
 
 from __future__ import annotations
@@ -17,7 +16,7 @@ if TYPE_CHECKING:
 def recorded_layer_types(
     raw_metadata: Any, scene_index: int, n_channels: int
 ) -> list[str]:
-    """``'image'`` or ``'labels'`` per channel, or empty if not recorded.
+    """``'image'`` or ``'labels'`` per channel; ``'image'`` if not recorded.
 
     *raw_metadata* is what the bioio reader gives: the OME of an OME-TIFF, or
     the metadata of a zarr group.  Types that don't match the channels are
@@ -33,7 +32,7 @@ def recorded_layer_types(
         or len(types) != n_channels
         or any(t not in ('image', 'labels') for t in types)
     ):
-        return []
+        return ['image'] * n_channels
     return types
 
 

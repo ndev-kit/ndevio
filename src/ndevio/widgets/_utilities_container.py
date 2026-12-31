@@ -164,11 +164,10 @@ def concatenate_and_save_files(
         img = nImage(file)
         if 'S' in img.dims.order:
             img_data = img.get_image_data('TSZYX')
-            recorded = []
+            file_types = ['image'] * img_data.shape[1]
         else:
             img_data = img.data
-            recorded = img._recorded_layer_types
-        file_types = recorded or ['image'] * img_data.shape[1]
+            file_types = img._recorded_layer_types
 
         # Iterate over the channel dimension (index 1) and only keep non-blank
         for idx in range(img_data.shape[1]):
@@ -266,7 +265,7 @@ def extract_and_save_scenes_ome_tiff(
             channel_names=channel_names,
             image_name=image_id,
             physical_pixel_sizes=p_sizes,
-            layer_types=img._recorded_layer_types or None,
+            layer_types=img._recorded_layer_types,
         )
 
         yield (img.current_scene_index, img.current_scene)
