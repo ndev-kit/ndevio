@@ -36,10 +36,12 @@ if TYPE_CHECKING:
     from napari.layers import Layer
 
 
-def _as_saveable_labels(data: np.ndarray) -> np.ndarray:
+def _as_saveable_labels(
+    data: np.ndarray, dtypes: tuple = (np.uint16, np.int32, np.uint32)
+) -> np.ndarray:
     """Convert labels to the first OME-TIFF dtype that holds every id."""
     low, high = int(data.min()), int(data.max())
-    for dtype in (np.uint16, np.int32, np.uint32):
+    for dtype in dtypes:
         info = np.iinfo(dtype)
         if info.min <= low and high <= info.max:
             return data.astype(dtype)
@@ -55,10 +57,12 @@ def save_ome_tiff(
     channel_names: list[str] | None = None,
     image_name: str | None = None,
     physical_pixel_sizes: PhysicalPixelSizes | None = None,
+    layer_types: list[str] | None = None,
 ) -> None:
     """Save data as OME-TIFF with automatic dtype and channel name handling.
 
-    Converts int64 to int32 for bioio compatibility. Validates channel_names
+    Converts int64 to int32, or uint32 if that is needed to hold every value,
+    for bioio compatibility. Validates channel_names
     count matches the data's channel dimension; if mismatched, channel_names
     are ignored.
 
@@ -77,14 +81,19 @@ def save_ome_tiff(
         Image name for OME metadata.
     physical_pixel_sizes : PhysicalPixelSizes | None, optional
         Physical pixel sizes for OME metadata.
+    layer_types : list[str] | None, optional
+        ``'image'`` or ``'labels'`` for each channel, so that nImage opens
+        them as such.
 
     """
     from bioio.writers import OmeTiffWriter
 
+    from ndevio.writers._ome_tiff import write_ome_tiff
+
     # Convert int64 to int32 for bioio compatibility
     # See: https://github.com/napari/napari/issues/5545
     if data.dtype == np.int64:
-        data = data.astype(np.int32)
+        data = _as_saveable_labels(data, (np.int32, np.uint32))
 
     # Validate channel_names count matches data
     if channel_names is not None and dim_order:
@@ -104,14 +113,15 @@ def save_ome_tiff(
                 if len(channel_names) != num_channels:
                     channel_names = None  # Ignore mismatched channel names
 
-    OmeTiffWriter.save(
-        data=data,
-        uri=uri,
-        dim_order=dim_order or None,
-        channel_names=channel_names,
-        image_name=image_name or None,
-        physical_pixel_sizes=physical_pixel_sizes,
+    ome = OmeTiffWriter.build_ome(
+        [data.shape],
+        [data.dtype],
+        dimension_order=[dim_order or None],
+        channel_names=[channel_names],
+        image_name=[image_name or None],
+        physical_pixel_sizes=physical_pixel_sizes and [physical_pixel_sizes],
     )
+    write_ome_tiff(Path(uri), data, ome, layer_types)
 
 
 def concatenate_and_save_files(
@@ -149,18 +159,23 @@ def concatenate_and_save_files(
     from ndevio import nImage
 
     array_list = []
+    layer_types = []
     for file in files:
         img = nImage(file)
         if 'S' in img.dims.order:
             img_data = img.get_image_data('TSZYX')
+            recorded = []
         else:
             img_data = img.data
+            recorded = img._recorded_layer_types
+        file_types = recorded or ['image'] * img_data.shape[1]
 
         # Iterate over the channel dimension (index 1) and only keep non-blank
         for idx in range(img_data.shape[1]):
             array = img_data[:, [idx], :, :, :]
             if array.max() > 0:
                 array_list.append(array)
+                layer_types.append(file_types[idx])
 
     if not array_list:
         raise ValueError(
@@ -180,6 +195,7 @@ def concatenate_and_save_files(
         channel_names=channel_names,
         image_name=save_name,
         physical_pixel_sizes=p_sizes,
+        layer_types=layer_types,
     )
 
     return save_path
@@ -250,6 +266,7 @@ def extract_and_save_scenes_ome_tiff(
             channel_names=channel_names,
             image_name=image_id,
             physical_pixel_sizes=p_sizes,
+            layer_types=img._recorded_layer_types or None,
         )
 
         yield (img.current_scene_index, img.current_scene)
@@ -1067,6 +1084,7 @@ class UtilitiesContainer(ScrollableContainer):
 
     def save_layers_as_ome_tiff(self) -> None:
         """Save the selected layers as OME-TIFF."""
+        from napari.layers import Image as ImageLayer
         from napari.qt import create_worker
 
         layers = list(self._viewer.layers.selection)
@@ -1121,6 +1139,10 @@ class UtilitiesContainer(ScrollableContainer):
             channel_names=channel_names,
             image_name=self._save_name.value,
             physical_pixel_sizes=self.p_sizes,
+            layer_types=[
+                'image' if isinstance(layer, ImageLayer) else 'labels'
+                for layer in layers
+            ],
         )
         self._layer_save_worker.returned.connect(self._on_layer_save_complete)
         self._layer_save_worker.errored.connect(self._on_layer_save_error)

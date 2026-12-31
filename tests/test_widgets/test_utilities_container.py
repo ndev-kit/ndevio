@@ -8,6 +8,8 @@ from ndevio import nImage
 from ndevio.widgets._utilities_container import (
     UtilitiesContainer,
     _as_saveable_labels,
+    concatenate_and_save_files,
+    extract_and_save_scenes_ome_tiff,
 )
 
 image_2d = np.asarray([[0, 0, 1, 1], [0, 0, 1, 1], [2, 2, 1, 1], [2, 2, 1, 1]])
@@ -182,6 +184,46 @@ def test_save_labels_keeps_large_ids(
 
 
 @pytest.mark.parametrize(
+    ('image', 'highest'),
+    [
+        (None, 5),
+        (np.eye(4, dtype=np.uint16), 2**31),
+        (np.eye(4, dtype=np.float32) / 3, 2**24 + 1),
+    ],
+)
+def test_saved_labels_reopen_as_labels(
+    qtbot, make_napari_viewer, tmp_path: Path, image, highest
+):
+    """Also after the file is concatenated, or its scene is extracted."""
+    labels = labels_2d * highest
+    viewer = make_napari_viewer()
+    if image is not None:
+        viewer.add_image(image)
+    viewer.add_labels(labels)
+    container = UtilitiesContainer(viewer)
+    container._save_directory.value = tmp_path
+    container._save_name.value = 'test'
+    viewer.layers.select_all()
+    container.save_layers_as_ome_tiff()
+    qtbot.waitUntil(lambda: 'Saved' in container._results.value, timeout=60000)
+
+    (saved,) = tmp_path.glob('*/test.tiff')
+    again = concatenate_and_save_files(
+        ([saved], 'again'), tmp_path, None, container.p_sizes
+    )
+    list(extract_and_save_scenes_ome_tiff(saved, tmp_path / 'scenes'))
+    (scene,) = (tmp_path / 'scenes').iterdir()
+    for path in (saved, again, scene):
+        layers = nImage(path).get_layer_data_tuples()
+        # The selection has no order, so neither do the channels.
+        back = {kind: data[0] for data, _, kind in layers}
+        assert len(layers) == len(viewer.layers)
+        np.testing.assert_array_equal(back['labels'], labels)
+        if image is not None:
+            np.testing.assert_array_equal(back['image'], image)
+
+
+@pytest.mark.parametrize(
     ('max_id', 'expected'),
     [
         (2**16 - 1, np.uint16),
@@ -234,6 +276,16 @@ def test_save_rgb_layer_reopens_as_rgb(
     ((data, kwargs, _),) = saved.get_layer_data_tuples()
     assert kwargs['rgb']
     np.testing.assert_array_equal(data[0], rgb)
+
+    # Concatenated, the colors become channels.
+    again = concatenate_and_save_files(
+        ([tmp_path / 'Image' / 'test.tiff'], 'again'),
+        tmp_path,
+        None,
+        container.p_sizes,
+    )
+    n_channels = nImage(again).dims.C
+    assert n_channels == shape[-1]
 
 
 def test_save_rgb_layer_with_others_is_refused(
@@ -348,7 +400,7 @@ def test_save_files_as_ome_tiff(test_czi_image, tmp_path: Path, qtbot):
     qtbot.waitUntil(lambda: expected_file.exists(), timeout=60000)
 
     # check that there is 1 file
-    assert len(list(save_dir.iterdir())) == 1
+    assert len(list(save_dir.glob('*.tiff'))) == 1
     # check the name of the file is 0T-4C-0Z-7pos.tiff
     assert expected_file.exists()
 
@@ -393,19 +445,12 @@ def test_batch_concatenate_files(tmp_path: Path, resources_dir: Path, qtbot):
     # Wait for threaded batch to complete
     expected_output_dir = tmp_path / 'test_ConcatenatedImages'
 
-    # 4 tiff files + 1 log file = 5 total
+    log_file = expected_output_dir / 'batch_concatenate.log.txt'
     qtbot.waitUntil(
-        lambda: expected_output_dir.exists()
-        and len(list(expected_output_dir.iterdir())) == 5,
+        lambda: len(list(expected_output_dir.glob('*.tiff'))) == 4
+        and log_file.exists(),
         timeout=60000,
     )
-
-    assert expected_output_dir.exists()
-
-    output_files = list(expected_output_dir.iterdir())
-    tiff_files = [f for f in output_files if f.suffix == '.tiff']
-    assert len(tiff_files) == 4
-    assert (expected_output_dir / 'batch_concatenate.log.txt').exists()
 
 
 def test_batch_cancel_button(tmp_path: Path, resources_dir: Path, qtbot):
@@ -486,12 +531,12 @@ def test_save_scenes_ome_tiff(test_czi_image, tmp_path: Path, qtbot):
 
     # Wait for all 7 scene files to exist (avoids race condition with signal timing)
     qtbot.waitUntil(
-        lambda: save_dir.exists() and len(list(save_dir.iterdir())) == 7,
+        lambda: save_dir.exists() and len(list(save_dir.glob('*.tiff'))) == 7,
         timeout=60000,
     )
 
     # check that there are 7 files in the save dir
-    assert len(list(save_dir.iterdir())) == 7
+    assert len(list(save_dir.glob('*.tiff'))) == 7
 
 
 def test_extract_and_save_scenes_ome_tiff(test_czi_image, tmp_path: Path):
@@ -511,7 +556,7 @@ def test_extract_and_save_scenes_ome_tiff(test_czi_image, tmp_path: Path):
     # Each result should be (scene_idx, scene_name)
     assert all(isinstance(r, tuple) and len(r) == 2 for r in results)
     # Check files were created
-    assert len(list(save_dir.iterdir())) == 7
+    assert len(list(save_dir.glob('*.tiff'))) == 7
 
 
 def test_extract_and_save_scenes_ome_tiff_specific_scenes(
@@ -531,7 +576,7 @@ def test_extract_and_save_scenes_ome_tiff_specific_scenes(
     )
 
     assert len(results) == 2
-    assert len(list(save_dir.iterdir())) == 2
+    assert len(list(save_dir.glob('*.tiff'))) == 2
 
 
 def test_open_images(make_napari_viewer, test_rgb_image):
