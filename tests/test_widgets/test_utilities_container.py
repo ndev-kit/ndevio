@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING, Any, NoReturn
 import natsort
 import numpy as np
 import pytest
+import tifffile
+from bioio import PhysicalPixelSizes
 
 from ndevio import nImage
 from ndevio.widgets._utilities_container import (
@@ -604,6 +606,24 @@ def test_extract_and_save_scenes_ome_tiff(
     assert all(isinstance(r, tuple) and len(r) == 2 for r in results)
     # Check files were created
     assert len(list(save_dir.glob('*.tiff'))) == 7
+
+
+def test_saving_names_that_windows_refuses(tmp_path: Path) -> None:
+    """The ID of a scene without a name has a colon."""
+    path = tmp_path / 'a.tif'
+    tifffile.imwrite(path, np.ones((8, 8), np.uint8))
+    list(extract_and_save_scenes_ome_tiff(path, tmp_path / 'scenes'))
+    (scene,) = (tmp_path / 'scenes').iterdir()
+    assert scene.name == 'a__0__Image-0.tiff'
+    # the ID in the file is still whole
+    assert nImage(scene).ome_metadata.images[0].name == 'a__0__Image:0'
+
+    sizes = PhysicalPixelSizes(1, 1, 1)
+    saved = concatenate_and_save_files(
+        ([path], 'a__0__Image:0'), tmp_path / 'joined', None, sizes
+    )
+    assert saved.name == 'a__0__Image-0.tiff'
+    assert saved.exists()
 
 
 def test_extract_and_save_scenes_ome_tiff_specific_scenes(

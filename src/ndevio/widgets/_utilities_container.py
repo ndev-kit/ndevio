@@ -40,6 +40,11 @@ if TYPE_CHECKING:
     from ndevio.utils._layer_types import SavedLayerType
 
 
+def _file_name(name: str) -> str:
+    """Replace what Windows doesn't allow, as in the ID ``a__0__Image:0``."""
+    return re.sub(r'[<>:"/\\|?*]', '-', name)
+
+
 def _as_saveable_labels(
     data: np.ndarray,
     dtypes: tuple[type[np.integer], ...] = (np.uint16, np.int32, np.uint32),
@@ -192,7 +197,7 @@ def concatenate_and_save_files(
 
     # Save as OME-TIFF
     save_directory.mkdir(parents=True, exist_ok=True)
-    save_path = save_directory / f'{save_name}.tiff'
+    save_path = save_directory / f'{_file_name(save_name)}.tiff'
 
     save_ome_tiff(
         data=img_data,
@@ -263,7 +268,7 @@ def extract_and_save_scenes_ome_tiff(
 
         # Create ID string for this scene
         image_id = img.create_id_string(base_save_name)
-        save_path = save_directory / f'{image_id}.tiff'
+        save_path = save_directory / f'{_file_name(image_id)}.tiff'
 
         save_ome_tiff(
             data=img.data,
@@ -1083,7 +1088,7 @@ class UtilitiesContainer(ScrollableContainer[Widget]):
             )
             return
 
-        save_name = f'{self._save_name.value}_figure.png'
+        save_name = f'{_file_name(self._save_name.value)}_figure.png'
         save_path = self._get_save_loc(
             self._save_root,
             'Figures',
@@ -1107,7 +1112,7 @@ class UtilitiesContainer(ScrollableContainer[Widget]):
 
     def canvas_screenshot(self) -> None:
         """Export the current canvas screenshot to the save directory."""
-        save_name = f'{self._save_name.value}_canvas.png'
+        save_name = f'{_file_name(self._save_name.value)}_canvas.png'
         save_path = self._get_save_loc(self._save_root, 'Figures', save_name)
 
         scale = self._settings.export.canvas_scale
@@ -1158,7 +1163,7 @@ class UtilitiesContainer(ScrollableContainer[Widget]):
             'Layers' if len(set(layer_types)) > 1 else layer_types[0]
         )
         layer_save_dir = self._determine_save_directory(layer_save_type)
-        layer_save_name = f'{self._save_name.value}.tiff'
+        layer_save_name = f'{_file_name(self._save_name.value)}.tiff'
         layer_save_loc = self._get_save_loc(
             self._save_root, layer_save_dir, layer_save_name
         )
