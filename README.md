@@ -190,7 +190,7 @@ RGB(A) images are identified by containing the Samples ('S') dimension by bioio,
 
 ### Labels
 
-Files saved by ndevio (0.11 or newer) record which channels are labels, and those open as labels layers. Every other channel opens as an image: ndevio doesn't guess from the name of the file or channel. That includes label images from other software, and labels saved by an older ndevio, which didn't record it. To get labels from those:
+Files saved by ndevio (0.11 or newer) record which channels are labels, and those open as labels layers. So does an OME-Zarr label image (`image-label`), whoever saved it. Every other channel opens as an image: ndevio doesn't guess from the name of the file or channel. That includes other label images from other software, and labels saved by an older ndevio, which didn't record it. To get labels from those:
 
 - in napari, right-click the layer and choose `Convert to Labels`, or
 - in Python, say which they are:
