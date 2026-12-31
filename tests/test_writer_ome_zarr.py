@@ -351,8 +351,9 @@ def test_viewer_save_and_reopen(
     written = viewer.layers.save(str(path), plugin='ndevio')
     assert written == [str(path)]
 
-    # napari's save replaces a store that is already there.
-    assert viewer.layers.save(str(path), plugin='ndevio') == [str(path)]
+    # A second save doesn't replace it, though nothing reads from it.
+    with pytest.raises(FileExistsError, match='^Save under another name'):
+        viewer.layers.save(str(path), plugin='ndevio')
 
     viewer.layers.clear()
     viewer.open(str(path), plugin='ndevio')

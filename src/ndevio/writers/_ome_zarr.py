@@ -112,8 +112,8 @@ def write_layers_to_ome_zarr(
             )
         if not overwrite:
             raise FileExistsError(
-                f'{path} already exists. Pass overwrite=True to replace it, '
-                'including everything stored in it.'
+                f'Save under another name: {path} already exists. From '
+                'Python, overwrite=True replaces it, with everything in it.'
             )
         for spec in specs:
             if any(_reads_from(level, target) for level in spec.data_levels):
@@ -128,8 +128,12 @@ def write_layers_to_ome_zarr(
 def napari_write_ome_zarr(
     path: str, layer_data: list[tuple[Any, dict[str, Any], str]]
 ) -> list[str]:
-    """Save from napari, which replaces a file that is already there."""
-    return write_layers_to_ome_zarr(path, layer_data, overwrite=True)
+    """Save from napari, which never replaces a store.
+
+    A store is a folder, so a save dialog may not ask before it is replaced,
+    and it can hold images and labels that aren't in the viewer.
+    """
+    return write_layers_to_ome_zarr(path, layer_data)
 
 
 # --- the store ------------------------------------------------------------

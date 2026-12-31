@@ -202,7 +202,7 @@ from ndevio import write_layers_to_ome_zarr
 write_layers_to_ome_zarr("cells.ome.zarr", [layer.as_layer_data_tuple() for layer in viewer.layers])
 ```
 
-An existing store is only replaced with `overwrite=True`. napari's own save always replaces it. That means the whole store, so a layer that you don't save again is gone. Labels alone never replace a store that holds an image: save them under another name, or together with the image. A store with several images (bioformats2raw or a plate) is never replaced. A store that a layer still loads its data from, such as a multiscale image you opened, is never replaced: save under another name. RGB layers are saved as red, green and blue channels, and only `scale` is saved, not `translate`, `rotate`, `shear` or `affine`.
+Saving from napari never replaces an existing store: save under another name. From Python, `overwrite=True` replaces the whole store, so a layer that you don't save again is gone. Labels alone never replace a store that holds an image: save them under another name, or together with the image. A store with several images (bioformats2raw or a plate) is never replaced. A store that a layer still loads its data from, such as a multiscale image you opened, is never replaced: save under another name. RGB layers are saved as red, green and blue channels, and only `scale` is saved, not `translate`, `rotate`, `shear` or `affine`.
 
 ### Customization
 
