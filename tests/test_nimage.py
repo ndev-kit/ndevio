@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import gc
+import tracemalloc
 import warnings
 from collections.abc import Callable
 from pathlib import Path
@@ -1140,3 +1142,24 @@ def test_making_layers_uses_no_deprecated_properties() -> None:
     with warnings.catch_warnings():
         warnings.filterwarnings('error', message='nImage.layer_')
         assert nImage(np.zeros((2, 4, 4))).get_layer_data_tuples()
+
+
+def test_pixels_are_in_memory_once(tmp_path: Path) -> None:
+    """bioio's dask arrays would hold copies of the pixels it has read."""
+    pixels = np.random.default_rng(0).integers(0, 99, (2, 5, 256, 256), 'u2')
+    path = tmp_path / 'image.ome.tif'
+    OmeTiffWriter.save(pixels, path, dim_order='CZYX')
+    nImage(path).get_layer_data_tuples()  # imports take memory too
+    tracemalloc.start()
+    try:
+        img = nImage(path)
+        names = img.channel_names
+        layers = img.get_layer_data_tuples()
+        gc.collect()
+        held, _ = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert pixels.nbytes <= held < 1.5 * pixels.nbytes
+    assert np.shares_memory(layers[0][0][0], img.data)
+    assert img.channel_names == names
+    np.testing.assert_array_equal(img.dask_data.compute()[0], pixels)
