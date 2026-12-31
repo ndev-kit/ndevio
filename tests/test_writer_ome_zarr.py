@@ -617,7 +617,7 @@ class TestReplacingAStore:
 
     @pytest.mark.parametrize('overwrite', [True, False])
     @pytest.mark.parametrize('kind', ['image', 'labels'])
-    @pytest.mark.parametrize('key', ['bioformats2raw.layout', 'plate'])
+    @pytest.mark.parametrize('key', ['bioformats2raw.layout', 'plate', 'well'])
     @pytest.mark.parametrize('zarr_format', [2, 3])
     def test_several_images_are_never_replaced(
         self, tmp_path, stack, mask, zarr_format, key, kind, overwrite

@@ -173,7 +173,7 @@ def _is_zarr(path: Path) -> bool:
 
 
 def _holds_several_images(path: Path) -> bool:
-    """Whether the store is a bioformats2raw collection or a plate.
+    """Whether the store is a bioformats2raw collection, a plate or a well.
 
     One scene of it can be open and in memory, so nothing else would stop
     that scene from replacing all the others.
@@ -182,7 +182,9 @@ def _holds_several_images(path: Path) -> bool:
 
     attrs = zarr.open(str(path), mode='r').attrs.asdict()
     ome = attrs.get('ome', attrs)  # NGFF 0.4 has its keys at the top level
-    return 'bioformats2raw.layout' in ome or 'plate' in ome
+    return not ome.keys().isdisjoint(
+        {'bioformats2raw.layout', 'plate', 'well'}
+    )
 
 
 def _holds_an_image(path: Path) -> bool:
