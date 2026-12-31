@@ -88,7 +88,7 @@ def normalize_layer_data(
 def _with_short_names(
     layer_data: Sequence[FullLayerDataTuple],
 ) -> list[FullLayerDataTuple]:
-    """Name layers ``'DAPI'``, not ``'DAPI :: 0 :: Image :: cells.ome'``.
+    """Name layers ``'DAPI'``, not ``'DAPI :: A1 :: cells'``.
 
     nImage adds the scene and file to the names of the layers it opens.
     Written back, they would pile up with every save.  Layers of one type

@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 import numpy as np
 
+from ..utils._layer_utils import file_stem
 from ._layers import (
     FullLayerDataTuple,
     LayerSaveSpec,
@@ -168,7 +169,7 @@ def _write_layers(
         specs = _on_one_grid(normalize_layer_data(layer_data))
         data = _stack_channels(specs)
         dim_order = 'TCZYX'
-    ome = _build_ome(data, dim_order, specs, image_name=path.stem)
+    ome = _build_ome(data, dim_order, specs, image_name=file_stem(path))
     write_ome_tiff(path, data, ome, [spec.layer_type for spec in specs])
 
 

@@ -113,7 +113,7 @@ class TestRoundTrip:
             new_data, new_attrs, new_kind = new
             assert new_kind == kind
             np.testing.assert_array_equal(new_data, data)
-            assert new_attrs['name'] == f'{attrs["name"]} :: cells_mask.ome'
+            assert new_attrs['name'] == f'{attrs["name"]} :: cells_mask'
             for key in ('scale', 'axis_labels'):
                 assert new_attrs[key] == tuple(attrs[key])
             units = attrs['units'] or (UM, UM, UM)

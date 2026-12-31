@@ -6,10 +6,19 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
+    from pathlib import PurePath
 
     from bioio_base.types import ArrayLike
 
     from ._layer_types import FullLayerDataTuple
+
+
+def file_stem(path: PurePath) -> str:
+    """The file name without its extension: ``cells`` for ``cells.ome.zarr``."""
+    stem = path.stem
+    if stem.lower().endswith('.ome') and len(stem) > len('.ome'):
+        return stem[: -len('.ome')]
+    return stem
 
 
 def build_layer_tuple(
