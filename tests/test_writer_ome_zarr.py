@@ -100,6 +100,67 @@ class TestStoreLayout:
         assert not (path / 'labels').exists()
 
 
+class TestValidStores:
+    """yaozarrs, which we don't write with, finds every store valid."""
+
+    @pytest.mark.parametrize(
+        ('case', 'expected'),
+        [
+            ('image', 'Image'),
+            ('channels', 'Image'),
+            ('multiscale', 'Image'),
+            ('rgb', 'Image'),
+            ('time', 'Image'),
+            ('image and labels', 'Image'),
+            ('multiscale and labels', 'Image'),
+            ('boolean labels', 'LabelImage'),
+            ('labels alone', 'LabelImage'),
+            ('several labels alone', 'Image'),
+        ],
+    )
+    def test_store_is_valid(self, tmp_path, stack, mask, case, expected):
+        import yaozarrs
+
+        levels = [stack, stack[:, ::2, ::2]]
+        time = {
+            'scale': (1.0, 2.0, 0.5, 0.5),
+            'axis_labels': ('T', 'Z', 'Y', 'X'),
+            'units': ('second', UM, UM, UM),
+        }
+        rgb = np.zeros((4, 32, 32, 3), dtype=np.uint8)
+        layers = {
+            'image': [_image(stack, 'DAPI')],
+            'channels': [
+                _image(stack, 'DAPI', colormap='blue'),
+                _image(stack, 'GFP', contrast_limits=(5, 500)),
+            ],
+            'multiscale': [_image(levels, 'DAPI', multiscale=True)],
+            'rgb': [_image(rgb, 'photo', rgb=True)],
+            'time': [_image(np.stack([stack, stack]), 'DAPI', **time)],
+            'image and labels': [
+                _image(stack, 'DAPI'),
+                _labels(mask, 'nuclei'),
+                _labels(mask, 'cells/a'),
+            ],
+            'multiscale and labels': [
+                _image(levels, 'DAPI', multiscale=True),
+                _labels(mask, 'nuclei'),
+            ],
+            'boolean labels': [_labels(mask > 0, 'nuclei')],
+            'labels alone': [_labels(mask, 'nuclei')],
+            'several labels alone': [
+                _labels(mask, 'nuclei'),
+                _labels(mask, 'cells'),
+            ],
+        }[case]
+        path = tmp_path / 'a.ome.zarr'
+        write_layers_to_ome_zarr(str(path), layers)
+
+        # raises when the metadata or the arrays don't follow the spec
+        group = yaozarrs.validate_zarr_store(str(path))
+        assert type(group.ome_metadata()).__name__ == expected
+
+
 class TestImageRoundTrip:
     def test_names_scale_units_and_data(self, tmp_path, stack):
         path = tmp_path / 'a.ome.zarr'

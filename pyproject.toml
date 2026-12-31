@@ -61,6 +61,7 @@ dev = [
     "npe2>=0.9.0",  # for testing plugin settings
     "bioio-czi>=2.0",  # Include an additional priority reader for development/testing
     "prek>=0.3",  # runs the pre-commit hooks
+    "yaozarrs>=0.5",  # checks that the OME-Zarrs we write are valid
 ]
 
 [project.entry-points."napari.manifest"]
