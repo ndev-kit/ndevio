@@ -135,7 +135,6 @@ project-excludes = [
     "src/ndevio/nimage.py",
     "src/ndevio/utils/_channel_display.py",
     "src/ndevio/utils/_layer_metadata.py",
-    "src/ndevio/utils/_layer_types.py",
     "src/ndevio/utils/_layer_utils.py",
     "src/ndevio/utils/helpers.py",
     "src/ndevio/widgets/_plugin_install_widget.py",
