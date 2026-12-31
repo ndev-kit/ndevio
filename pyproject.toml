@@ -126,7 +126,6 @@ fix = true
 project-includes = ["src", "scripts", "tests"]
 project-excludes = [
     "src/ndevio/_version.py",
-    "src/ndevio/widgets/_utilities_container.py",
 ]
 python-platform = "all"
 python-version = "3.11"
