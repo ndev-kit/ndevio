@@ -718,3 +718,17 @@ def test_get_dims_for_shape_layer() -> None:
     dims = container._get_dims_for_shape_layer()
 
     assert dims == (20, 30)
+
+
+def test_append_scene_from_a_layer_without_one(
+    make_napari_viewer: Callable[..., Viewer],
+) -> None:
+    viewer = make_napari_viewer()
+    layer: Any = viewer.add_image(image_2d)
+    viewer.layers.selection.active = layer
+    container = UtilitiesContainer(viewer)
+
+    container.append_scene_to_name()
+
+    assert 'not opened with ndevio' in container._results.value
+    assert container._save_name.value == ''

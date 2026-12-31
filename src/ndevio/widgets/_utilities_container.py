@@ -701,7 +701,7 @@ class UtilitiesContainer(ScrollableContainer):
                 img = self._viewer.layers.selection.active.metadata['bioimage']
                 scene = re.sub(r'[^\w\s]', '-', img.current_scene)
                 self._save_name.value = f'{self._save_name.value}_{scene}'
-            except AttributeError:
+            except (AttributeError, KeyError):
                 self._results.value = (
                     'Tried to append scene to name, but layer not opened with'
                     ' ndevio reader.'
