@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import pytest
 from napari import settings as napari_settings
 
-from ndevio._settings import get_ndevio_settings
+from ndevio._settings import NdevioSettings, get_ndevio_settings
 
 MANIFEST = Path(__file__).parent.parent / 'src' / 'ndevio' / 'napari.yaml'
 
@@ -138,7 +138,7 @@ def test_get_ndevio_settings_falls_back_when_feature_missing(monkeypatch):
     monkeypatch.delattr(napari_settings, 'get_plugin_settings', raising=False)
 
     settings = get_ndevio_settings()
-    assert isinstance(settings, SimpleNamespace)
+    assert isinstance(settings, NdevioSettings)
     assert settings.reader.max_in_mem_gb == 8.0
 
 
@@ -172,7 +172,7 @@ def test_plugin_settings_fixture_end_to_end(plugin_settings, npe2pm):
 
         # the accessor used by ndevio's code paths returns this same model
         assert get_ndevio_settings() is settings
-        assert not isinstance(get_ndevio_settings(), SimpleNamespace)
+        assert not isinstance(get_ndevio_settings(), NdevioSettings)
 
 
 @needs_plugin_settings

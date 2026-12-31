@@ -13,45 +13,57 @@ everywhere.
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from napari.settings import PluginPreferences
+from dataclasses import dataclass, field
+from typing import Literal, cast
 
 _PLUGIN_NAME = 'ndevio'
 
-# Defaults mirroring the ``contributions.configurations`` block in
-# ``napari.yaml`` — only the values ndevio's code reads.  Used as a fallback
-# when napari is too old to expose plugin settings; the settings are not
+SceneHandling = Literal[
+    'Open Scene Widget', 'View All Scenes', 'View First Scene Only'
+]
+
+
+# These mirror the ``contributions.configurations`` block in ``napari.yaml``:
+# only the values that ndevio's code reads.
+@dataclass(frozen=True)
+class ReaderSettings:
+    suggest_reader_plugins: bool = True
+    scene_handling: SceneHandling = 'Open Scene Widget'
+    clear_layers_on_new_scene: bool = False
+    max_in_mem_gb: float = 8.0
+
+
+@dataclass(frozen=True)
+class ExportSettings:
+    canvas_scale: float = 1.0
+    override_canvas_size: bool = False
+    canvas_width: int = 1024
+    canvas_height: int = 1024
+
+
+@dataclass(frozen=True)
+class NdevioSettings:
+    reader: ReaderSettings = field(default_factory=ReaderSettings)
+    export: ExportSettings = field(default_factory=ExportSettings)
+
+
+# Used when napari is too old to expose plugin settings; they are not
 # user-configurable in that case.
-_DEFAULTS = SimpleNamespace(
-    reader=SimpleNamespace(
-        suggest_reader_plugins=True,
-        scene_handling='Open Scene Widget',
-        clear_layers_on_new_scene=False,
-        max_in_mem_gb=8.0,
-    ),
-    export=SimpleNamespace(
-        canvas_scale=1.0,
-        override_canvas_size=False,
-        canvas_width=1024,
-        canvas_height=1024,
-    ),
-)
+_DEFAULTS = NdevioSettings()
 
 
-def get_ndevio_settings() -> PluginPreferences | SimpleNamespace:
+def get_ndevio_settings() -> NdevioSettings:
     """Return ndevio's plugin settings, falling back to manifest defaults.
 
     Returns the napari-managed plugin preferences for ``ndevio`` when
-    available; otherwise a ``SimpleNamespace`` carrying the manifest defaults
+    available; otherwise the manifest defaults
     (used when napari is too old for ``get_plugin_settings``).  Both expose
     the same ``.reader`` and ``.export`` attributes.
     """
     try:
         from napari.settings import get_plugin_settings
 
-        return get_plugin_settings(_PLUGIN_NAME)
+        # napari builds a model with these fields from the manifest.
+        return cast(NdevioSettings, get_plugin_settings(_PLUGIN_NAME))
     except ImportError:  # pragma: no cover - napari < 0.9.0
         return _DEFAULTS
