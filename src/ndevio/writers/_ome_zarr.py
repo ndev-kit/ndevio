@@ -39,16 +39,18 @@ import re
 import shutil
 import uuid
 import warnings
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 
-from ..utils._zarr_labels import ome_attrs, open_multiscale
+from ..utils._zarr_groups import ome_attrs, subgroup
+from ..utils._zarr_labels import open_multiscale
 from ._layers import (
+    FullLayerDataTuple,
     LayerSaveSpec,
     SaveNormalizationError,
     graph_parts,
@@ -60,6 +62,7 @@ from ._layers import (
 if TYPE_CHECKING:
     import dask.array as da
     import zarr
+    from zarr.core.common import ZarrFormat
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +72,7 @@ _NEEDS_LEVELS = 2048
 _SMALLEST_LEVEL = 1024
 
 # The NGFF version that goes with each Zarr format.
-NGFF_VERSIONS = {2: '0.4', 3: '0.5'}
+NGFF_VERSIONS: dict[ZarrFormat, str] = {2: '0.4', 3: '0.5'}
 LABELS_GROUP = 'labels'
 
 # The root attribute that records layer types NGFF has no word for.
@@ -80,9 +83,17 @@ NDEVIO_ATTR_VERSION = 1
 _FALLBACK_COLORS = ('FF00FF', '00FF00', '00FFFF', 'FFFF00', 'FF0000', '0000FF')
 
 
+class _Move(NamedTuple):
+    """Put *new* at *place*, and what was there at *old*."""
+
+    new: Path
+    place: Path
+    old: Path
+
+
 def write_layers_to_ome_zarr(
-    path: str,
-    layer_data: list[tuple[Any, dict[str, Any], str]],
+    path: str | Path,
+    layer_data: list[FullLayerDataTuple],
     *,
     overwrite: bool = False,
 ) -> list[str]:
@@ -94,7 +105,7 @@ def write_layers_to_ome_zarr(
 
     Parameters
     ----------
-    path : str
+    path : str or Path
         The folder to write, on a local disk, e.g. ``cells.ome.zarr``.
     layer_data : list of (data, attributes, layer_type)
         napari's FullLayerData tuples, as napari hands them to a writer or
@@ -156,7 +167,7 @@ def write_layers_to_ome_zarr(
 
 
 def napari_write_ome_zarr(
-    path: str, layer_data: list[tuple[Any, dict[str, Any], str]]
+    path: str, layer_data: list[FullLayerDataTuple]
 ) -> list[str]:
     """Save from napari, which never replaces a store, or labels in it.
 
@@ -174,7 +185,7 @@ def _write_and_replace(path: Path, specs: list[LayerSaveSpec]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with _staging(path) as (new, old):
         _write_specs(str(new), specs, image_name=path.stem)
-        _swap_in([(new, path, old)])
+        _swap_in([_Move(new, path, old)])
 
 
 def _add_labels(
@@ -215,14 +226,14 @@ def _add_labels(
             if (labels / file).exists():
                 shutil.copy(labels / file, new)
         group = zarr.open_group(str(new), mode='a', zarr_format=zarr_format)
-        _write_labels(group, specs, folders, level_shapes)
+        _write_labels(group, new, specs, folders, level_shapes)
 
-        moves = [(new, labels, old)]
+        moves = [_Move(new, labels, old)]
         if labels.exists():
             old.mkdir()
             # The list of names goes last, when all that it names is there.
             parts = sorted(new.iterdir(), key=Path.is_file)
-            moves = [(p, labels / p.name, old / p.name) for p in parts]
+            moves = [_Move(p, labels / p.name, old / p.name) for p in parts]
         _swap_in(moves, finish=lambda: _renew_consolidated(path))
 
 
@@ -233,10 +244,14 @@ def _fit_to_image(
 
     nImage drops axes of size 1, so labels drawn on its layers lack them.
     """
-    arrays, *axes = open_multiscale(root)
-    keep = [i for i, dim in enumerate(axes[0]) if dim != 'C']
-    dims, scale, units = (tuple(axis[i] for i in keep) for axis in axes)
-    level_shapes = [tuple(array.shape[i] for i in keep) for array in arrays]
+    image = open_multiscale(root)
+    keep = [i for i, dim in enumerate(image.dims) if dim != 'C']
+    dims = tuple(image.dims[i] for i in keep)
+    scale = tuple(image.scale[i] for i in keep)
+    units = tuple(image.units[i] for i in keep)
+    level_shapes = [
+        tuple(level.shape[i] for i in keep) for level in image.levels
+    ]
     shape = level_shapes[0]
 
     fitted = []
@@ -266,6 +281,8 @@ def _fit_to_image(
         fitted.append(
             replace(
                 spec,
+                # Only the arrays of dask's experimental mode lack reshape.
+                # pyrefly: ignore[missing-attribute]
                 data_levels=(data.reshape(shape),),
                 axis_labels=dims,
                 scale=scale,
@@ -284,7 +301,9 @@ def _taken_names(
     """
     stored = {part.name for part in labels.glob('*')}
     if LABELS_GROUP in root:
-        stored.update(ome_attrs(root[LABELS_GROUP]).get('labels') or ())
+        stored.update(
+            ome_attrs(subgroup(root, LABELS_GROUP)).get('labels') or ()
+        )
     wanted = {folder.lower() for folder in folders}
     return {name for name in stored if name.lower() in wanted}
 
@@ -305,7 +324,7 @@ def _renew_consolidated(path: Path) -> None:
 
 
 @contextmanager
-def _staging(path: Path) -> Iterator[tuple[Path, Path]]:
+def _staging(path: Path) -> Generator[tuple[Path, Path], None, None]:
     """Paths next to *path* for new data, and for what it replaces.
 
     Both are deleted at the end, but not old data that couldn't be put back.
@@ -329,10 +348,10 @@ def _staging(path: Path) -> Iterator[tuple[Path, Path]]:
 
 
 def _swap_in(
-    moves: list[tuple[Path, Path, Path]],
+    moves: list[_Move],
     finish: Callable[[], None] = lambda: None,
 ) -> None:
-    """Move each *new* to *place*, and what was there to *old*.
+    """Make all the moves.
 
     An error, also one in *finish*, moves everything back.
     """
@@ -365,8 +384,7 @@ def _holds_several_images(path: Path) -> bool:
     """
     import zarr
 
-    attrs = zarr.open(str(path), mode='r').attrs.asdict()
-    ome = attrs.get('ome', attrs)  # NGFF 0.4 has its keys at the top level
+    ome = ome_attrs(zarr.open(str(path), mode='r'))
     return not ome.keys().isdisjoint(
         {'bioformats2raw.layout', 'plate', 'well'}
     )
@@ -379,8 +397,9 @@ def _holds_an_image(path: Path) -> bool:
     """
     import zarr
 
-    attrs = zarr.open(str(path), mode='r').attrs.asdict()
-    ome = attrs.get('ome', attrs)  # NGFF 0.4 has its keys at the top level
+    root = zarr.open(str(path), mode='r')
+    ome = ome_attrs(root)
+    attrs: dict[str, Any] = root.attrs.asdict()
     ours = attrs.get(NDEVIO_ATTR) or {}
     is_labels = 'image-label' in ome or (
         set(ours.get('layer_types', ())) == {'labels'}
@@ -442,23 +461,24 @@ def _write_specs(
     if label_specs:
         folders = _label_folders([s.name for s in label_specs])
         group = root.require_group(LABELS_GROUP)
-        _write_labels(group, label_specs, folders, level_shapes)
+        parent = Path(path, LABELS_GROUP)
+        _write_labels(group, parent, label_specs, folders, level_shapes)
 
 
 def _write_labels(
     group: zarr.Group,
+    path: Path,
     specs: list[LayerSaveSpec],
     folders: list[str],
     level_shapes: list[tuple[int, ...]],
 ) -> None:
-    """Write image-labels into a ``labels`` group and add them to its list."""
+    """Write image-labels into the ``labels`` group at *path*, and list them."""
     zarr_format = group.metadata.zarr_format
-    parent = Path(group.store.root, group.path)
     for spec, folder in zip(specs, folders, strict=True):
         # The spec wants the image's levels.
         data = _lazy_levels(spec)[0]
         _write_label(
-            str(parent / folder),
+            str(path / folder),
             spec,
             [_nearest(data, shape) for shape in level_shapes],
             image='../../',
@@ -467,7 +487,7 @@ def _write_labels(
 
     names = list(ome_attrs(group).get('labels') or ())
     names += [folder for folder in folders if folder not in names]
-    attrs = group.attrs.asdict()
+    attrs: dict[str, Any] = group.attrs.asdict()
     ome = attrs
     if zarr_format == 3:
         ome = attrs.setdefault('ome', {'version': NGFF_VERSIONS[3]})
@@ -531,7 +551,8 @@ def _write_root_image(
         scale=with_channel(first.scale, 1.0),
         channels=channels,
     )
-    return [(*x.shape[:c], *x.shape[c + 1 :]) for x in levels]
+    shapes = [_shape(level) for level in levels]
+    return [(*shape[:c], *shape[c + 1 :]) for shape in shapes]
 
 
 def _write_label(
@@ -539,7 +560,7 @@ def _write_label(
     spec: LayerSaveSpec,
     levels: list[da.Array],
     image: str | None = None,
-    zarr_format: int = 3,
+    zarr_format: ZarrFormat = 3,
 ) -> None:
     """Write one image-label.  *image* is where its image is, if it has one."""
     image_label: dict[str, Any] = {'version': NGFF_VERSIONS[zarr_format]}
@@ -597,7 +618,7 @@ def _write_multiscale(
     scale: Iterable[float],
     channels: Iterable[dict[str, Any]] = (),
     image_label: dict[str, Any] | None = None,
-    zarr_format: int = 3,
+    zarr_format: ZarrFormat = 3,
 ) -> None:
     """Write one image group.  Only this uses the bioio-ome-zarr writer.
 
@@ -610,7 +631,7 @@ def _write_multiscale(
 
     writer = OMEZarrWriter(
         store=path,
-        level_shapes=[level.shape for level in levels],
+        level_shapes=[_shape(level) for level in levels],
         dtype=levels[0].dtype,
         zarr_format=zarr_format,
         image_name=name,
@@ -621,7 +642,9 @@ def _write_multiscale(
     )
     writer.initialize()
 
-    attrs = writer.root.attrs.asdict()
+    root = writer.root
+    assert root is not None  # made by initialize()
+    attrs: dict[str, Any] = root.attrs.asdict()
     ome = attrs.get('ome', attrs)  # NGFF 0.4 has its keys at the top level
     # A pixel's position is its center, also in napari.  The first pixel of a
     # smaller level covers several, so its center is further from the corner.
@@ -636,14 +659,21 @@ def _write_multiscale(
     if image_label:
         ome.pop('omero', None)  # a label image has no rendering channels
         ome['image-label'] = image_label
-    writer.root.attrs.put(attrs)
+    root.attrs.put(attrs)
 
     # No two tasks share a chunk of the file, so they need no lock.
     chunked = [
         level.astype(array.dtype).rechunk(array.chunks)
         for level, array in zip(levels, writer.datasets, strict=True)
     ]
+    # Its type leaves out the arrays of dask's experimental mode.
+    # pyrefly: ignore[bad-argument-type]
     da.store(chunked, writer.datasets, lock=False)
+
+
+def _shape(array: da.Array) -> tuple[int, ...]:
+    """dask's own type allows NaN, for sizes that are not known yet."""
+    return tuple(int(size) for size in array.shape)
 
 
 def _nearest(data: da.Array, shape: tuple[int, ...]) -> da.Array:
@@ -677,7 +707,7 @@ def _lazy_levels(spec: LayerSaveSpec) -> list[da.Array]:
     return levels
 
 
-def _lazy(level: Any) -> Any:
+def _lazy(level: Any) -> da.Array:
     """A dask view of one level, so it is written chunk by chunk."""
     import dask.array as da
 
