@@ -129,8 +129,6 @@ project-excludes = [
     "src/ndevio/_napari_reader.py",
     "src/ndevio/_version.py",
     "src/ndevio/utils/helpers.py",
-    "src/ndevio/widgets/_plugin_install_widget.py",
-    "src/ndevio/widgets/_scene_widget.py",
     "src/ndevio/widgets/_utilities_container.py",
     "src/ndevio/writers/_layers.py",
     "src/ndevio/writers/_ome_tiff.py",
