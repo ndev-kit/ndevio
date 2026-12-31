@@ -631,12 +631,36 @@ def _write_levels(writer: OMEZarrWriter, levels: list[da.Array]) -> None:
     import dask.array as da
 
     writer.initialize()
+    _say_where_levels_are(writer.store)
     # No two tasks share a chunk of the file, so they need no lock.
     chunked = [
         level.astype(array.dtype).rechunk(array.chunks)
         for level, array in zip(levels, writer.datasets, strict=True)
     ]
     da.store(chunked, writer.datasets, lock=False)
+
+
+def _say_where_levels_are(path: str) -> None:
+    """Add the position of each smaller level, which bioio-ome-zarr leaves out.
+
+    A pixel's position is its center.  The first pixel of a level covers
+    several of level 0, so its center is further from the corner.  napari
+    draws the levels of a layer in the same way.
+    """
+    import zarr
+
+    group = zarr.open_group(path, mode='r+')
+    attrs = group.attrs.asdict()
+    (multiscale,) = attrs.get('ome', attrs)['multiscales']
+    full, *smaller = (
+        dataset['coordinateTransformations']
+        for dataset in multiscale['datasets']
+    )
+    for steps in smaller:
+        pairs = zip(steps[0]['scale'], full[0]['scale'], strict=True)
+        shift = [(size - size_0) / 2 for size, size_0 in pairs]
+        steps.append({'type': 'translation', 'translation': shift})
+    group.attrs.put(attrs)
 
 
 def _nearest(data: da.Array, shape: tuple[int, ...]) -> da.Array:

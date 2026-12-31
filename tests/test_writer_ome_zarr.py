@@ -1318,6 +1318,39 @@ class TestSmallerLevels:
         assert saved.dtype == dtype
         np.testing.assert_array_equal(saved, blocks.astype(dtype))
 
+    def test_levels_say_where_their_pixels_are(self, tmp_path):
+        """Averaging moves the centers, so without it a spot moves too."""
+        image = np.zeros((4096, 64), dtype='float32')
+        image[2000:2008] = 1  # centered on 2003.5
+        labels = (image > 0).astype('uint8')
+        path = tmp_path / 'a.ome.zarr'
+        scale = {'scale': (0.5, 0.5)}
+        write_layers_to_ome_zarr(
+            str(path),
+            [
+                (image, {'name': 'a', **scale}, 'image'),
+                (labels, {'name': 'x', **scale}, 'labels'),
+            ],
+        )
+
+        yaozarrs.validate_zarr_store(str(path))
+        root = zarr.open_group(str(path), mode='r')
+        for group in (root, root['labels/x']):
+            (multiscale,) = group.attrs['ome']['multiscales']
+            assert len(multiscale['datasets']) == 3
+            for dataset in multiscale['datasets']:
+                level = group[dataset['path']][:]
+                rows = np.nonzero(level)[-2]
+                at = rows.mean()
+                for step in dataset['coordinateTransformations']:
+                    if step['type'] == 'scale':
+                        at = at * step['scale'][-2]
+                    else:
+                        at = at + step['translation'][-2]
+                assert at == 2003.5 * 0.5
+        for _, kwargs, _ in nImage(path).get_layer_data_tuples():
+            assert kwargs['scale'] == (0.5, 0.5)
+
     def test_labels_get_no_new_values_and_stay_paintable(self, tmp_path):
         image = np.zeros((2100, 60), dtype='uint16')
         labels = np.zeros((2100, 60), dtype='int32')
