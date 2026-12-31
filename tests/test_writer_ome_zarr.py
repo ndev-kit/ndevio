@@ -13,6 +13,7 @@ from pathlib import Path
 import dask.array as da
 import numpy as np
 import pytest
+import yaozarrs
 
 zarr = pytest.importorskip('zarr')
 
@@ -120,8 +121,6 @@ class TestValidStores:
         ],
     )
     def test_store_is_valid(self, tmp_path, stack, mask, case, expected):
-        import yaozarrs
-
         levels = [stack, stack[:, ::2, ::2]]
         time = {
             'scale': (1.0, 2.0, 0.5, 0.5),
@@ -804,6 +803,7 @@ class TestAddingLabels:
         )
         write_layers_to_ome_zarr(str(path), [layer])
 
+        yaozarrs.validate_zarr_store(str(path))
         assert _hashes(path) == before
         (image, _, _), (back, kwargs, kind) = nImage(
             path
