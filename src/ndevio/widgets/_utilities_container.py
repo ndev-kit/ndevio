@@ -7,13 +7,14 @@ import time
 from collections.abc import Generator
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from magicclass.widgets import (
     GroupBoxContainer,
     ScrollableContainer,
 )
+from magicgui.types import FileDialogMode
 from magicgui.widgets import (
     CheckBox,
     Container,
@@ -24,6 +25,7 @@ from magicgui.widgets import (
     PushButton,
     TextEdit,
     TupleEdit,
+    Widget,
 )
 
 from ndevio._settings import get_ndevio_settings
@@ -34,10 +36,14 @@ if TYPE_CHECKING:
     from bioio import BioImage
     from bioio_base.types import PhysicalPixelSizes
     from napari.layers import Layer
+    from nbatch import BatchContext
+
+    from ndevio.utils._layer_types import SavedLayerType
 
 
 def _as_saveable_labels(
-    data: np.ndarray, dtypes: tuple = (np.uint16, np.int32, np.uint32)
+    data: np.ndarray,
+    dtypes: tuple[type[np.integer], ...] = (np.uint16, np.int32, np.uint32),
 ) -> np.ndarray:
     """Convert labels to the first OME-TIFF dtype that holds every id."""
     low, high = int(data.min()), int(data.max())
@@ -57,7 +63,7 @@ def save_ome_tiff(
     channel_names: list[str] | None = None,
     image_name: str | None = None,
     physical_pixel_sizes: PhysicalPixelSizes | None = None,
-    layer_types: list[str] | None = None,
+    layer_types: list[SavedLayerType] | None = None,
 ) -> None:
     """Save data as OME-TIFF with automatic dtype and channel name handling.
 
@@ -81,12 +87,12 @@ def save_ome_tiff(
         Image name for OME metadata.
     physical_pixel_sizes : PhysicalPixelSizes | None, optional
         Physical pixel sizes for OME metadata.
-    layer_types : list[str] | None, optional
+    layer_types : list[SavedLayerType] | None, optional
         ``'image'`` or ``'labels'`` for each channel, so that nImage opens
         them as such.
 
     """
-    from bioio.writers import OmeTiffWriter
+    from bioio_ome_tiff.writers import OmeTiffWriter
 
     from ndevio.writers._ome_tiff import write_ome_tiff
 
@@ -119,7 +125,9 @@ def save_ome_tiff(
         dimension_order=[dim_order or None],
         channel_names=[channel_names],
         image_name=[image_name or None],
-        physical_pixel_sizes=physical_pixel_sizes and [physical_pixel_sizes],
+        physical_pixel_sizes=[physical_pixel_sizes]
+        if physical_pixel_sizes is not None
+        else None,
     )
     write_ome_tiff(Path(uri), data, ome, layer_types)
 
@@ -159,12 +167,12 @@ def concatenate_and_save_files(
     from ndevio import nImage
 
     array_list = []
-    layer_types = []
+    layer_types: list[SavedLayerType] = []
     for file in files:
         img = nImage(file)
         if 'S' in img.dims.order:
             img_data = img.get_image_data('TSZYX')
-            file_types = ['image'] * img_data.shape[1]
+            file_types: list[SavedLayerType] = ['image'] * img_data.shape[1]
         else:
             img_data = img.data
             file_types = img._recorded_layer_types
@@ -271,7 +279,7 @@ def extract_and_save_scenes_ome_tiff(
         yield (img.current_scene_index, img.current_scene)
 
 
-class UtilitiesContainer(ScrollableContainer):
+class UtilitiesContainer(ScrollableContainer[Widget]):
     """
     A widget to work with images and labels in the napari viewer.
 
@@ -282,7 +290,7 @@ class UtilitiesContainer(ScrollableContainer):
 
     """
 
-    def __init__(self, viewer: napari.viewer.Viewer = None):
+    def __init__(self, viewer: napari.viewer.Viewer | None = None) -> None:
         """
         Initialize the UtilitiesContainer widget.
 
@@ -295,7 +303,7 @@ class UtilitiesContainer(ScrollableContainer):
         super().__init__(labels=False)
 
         self.min_width = 500  # TODO: remove this hardcoded value
-        self._viewer = viewer if viewer is not None else None
+        self._viewer_or_none = viewer
         self._squeezed_dims_order: str | None = None
         self._squeezed_dims: tuple[int, ...] | None = None
         self._settings = get_ndevio_settings()
@@ -311,7 +319,13 @@ class UtilitiesContainer(ScrollableContainer):
         self._connect_events()
         self._init_batch_runner()
 
-    def _init_batch_runner(self):
+    @property
+    def _viewer(self) -> napari.viewer.Viewer:
+        if self._viewer_or_none is None:
+            raise RuntimeError('This needs a napari viewer.')
+        return self._viewer_or_none
+
+    def _init_batch_runner(self) -> None:
         """Initialize the BatchRunner for batch operations."""
         from nbatch import BatchRunner
 
@@ -322,21 +336,21 @@ class UtilitiesContainer(ScrollableContainer):
             on_error=self._on_batch_error,
         )
 
-    def _on_batch_start(self, total: int):
+    def _on_batch_start(self, total: int) -> None:
         """Callback when batch starts - initialize progress bar."""
         self._progress_bar.label = f'Processing {total} file sets'
         self._progress_bar.value = 0
         self._progress_bar.max = total
         self._set_batch_button_state(running=True)
 
-    def _on_batch_item_complete(self, result, ctx):
+    def _on_batch_item_complete(self, result: Path, ctx: BatchContext) -> None:
         """Callback when a batch item completes."""
         self._progress_bar.value = ctx.index + 1
         # ctx.item is (files, save_name) tuple
         _, save_name = ctx.item
         self._progress_bar.label = f'Processed {save_name}'
 
-    def _on_batch_complete(self):
+    def _on_batch_complete(self) -> None:
         """Callback when the entire batch completes."""
         total = self._progress_bar.max
         errors = self._batch_runner.error_count
@@ -349,7 +363,7 @@ class UtilitiesContainer(ScrollableContainer):
         self._set_batch_button_state(running=False)
         self._results.value = f'Batch concatenated files in directory.\nAt {time.strftime("%H:%M:%S")}'
 
-    def _on_batch_error(self, ctx, exception):
+    def _on_batch_error(self, ctx: BatchContext, exception: Exception) -> None:
         """Callback when a batch item fails."""
         _, save_name = ctx.item
         error_msg = str(exception)
@@ -357,7 +371,7 @@ class UtilitiesContainer(ScrollableContainer):
             error_msg = error_msg[:100] + '...'
         self._progress_bar.label = f'Error on {save_name}: {error_msg}'
 
-    def _set_batch_button_state(self, running: bool):
+    def _set_batch_button_state(self, running: bool) -> None:
         """Update batch button appearance based on running state."""
         if running:
             self._concatenate_batch_button.text = 'Cancel'
@@ -372,7 +386,7 @@ class UtilitiesContainer(ScrollableContainer):
                 'number of files selected.'
             )
 
-    def _on_batch_button_clicked(self):
+    def _on_batch_button_clicked(self) -> None:
         """Handle batch button click - either start or cancel."""
         if self._batch_runner.is_running:
             self._batch_runner.cancel()
@@ -381,34 +395,36 @@ class UtilitiesContainer(ScrollableContainer):
         else:
             self.batch_concatenate_files()
 
-    def _init_widgets(self):
+    def _init_widgets(self) -> None:
         """Initialize widgets."""
         self._save_directory_prefix = LineEdit(
             label='Save Dir. Prefix',
             tooltip='Prefix for the save directories.',
         )
         self._save_directory = FileEdit(
-            mode='d',
+            mode=FileDialogMode.EXISTING_DIRECTORY,
             tooltip='Directory where images will be saved. \n'
             'Upon selecting the first file, the save directory will be set \n'
             'to the grandparent directory of the first file.',
         )
-        self._save_directory_container = Container(
+        self._save_directory_container: Container[Widget] = Container(
             widgets=[self._save_directory_prefix, self._save_directory],
             layout='horizontal',
         )
         self._default_save_directory = self._save_directory.value
         self._files = FileEdit(
-            mode='rm',
+            mode=FileDialogMode.EXISTING_FILES,
             tooltip='Select file(s) to load.',
         )
 
         self._progress_bar = ProgressBar(label='Progress')
         self._results = TextEdit(label='Info')
 
-    def _init_save_name_container(self):
+    def _init_save_name_container(self) -> None:
         """Initialize the save name container."""
-        self._save_name_container = Container(layout='horizontal')
+        self._save_name_container: Container[Widget] = Container(
+            layout='horizontal'
+        )
         self._save_name = LineEdit(
             label='Save Name',
             tooltip='Name of the saved file. '
@@ -421,9 +437,11 @@ class UtilitiesContainer(ScrollableContainer):
             [self._save_name, self._append_scene_button]
         )
 
-    def _init_open_image_container(self):
+    def _init_open_image_container(self) -> None:
         """Initialize the open image container."""
-        self._open_image_container = Container(layout='horizontal')
+        self._open_image_container: Container[Widget] = Container(
+            layout='horizontal'
+        )
         self._open_image_button = PushButton(label='Open File(s)')
         self._select_next_image_button = PushButton(
             label='Select Next',
@@ -433,8 +451,8 @@ class UtilitiesContainer(ScrollableContainer):
         self._open_image_container.append(self._open_image_button)
         self._open_image_container.append(self._select_next_image_button)
 
-    def _init_concatenate_files_container(self):
-        self._concatenate_files_container = Container(
+    def _init_concatenate_files_container(self) -> None:
+        self._concatenate_files_container: Container[Widget] = Container(
             layout='horizontal',
         )
         self._concatenate_files_button = PushButton(label='Concat. Files')
@@ -454,7 +472,7 @@ class UtilitiesContainer(ScrollableContainer):
             ]
         )
 
-    def _init_metadata_container(self):
+    def _init_metadata_container(self) -> None:
         self._update_scale = CheckBox(
             value=True,
             label='Scale',
@@ -465,12 +483,13 @@ class UtilitiesContainer(ScrollableContainer):
             label='Channel Names',
             tooltip='Update the channel names when files are selected.',
         )
-        self._file_options_container = GroupBoxContainer(
-            layout='horizontal',
-            name='Update Metadata on File Select',
-            labels=False,
-            label=False,
-            widgets=[self._update_scale, self._update_channel_names],
+        self._file_options_container: GroupBoxContainer[Widget] = (
+            GroupBoxContainer(
+                layout='horizontal',
+                name='Update Metadata on File Select',
+                labels=False,
+                widgets=[self._update_scale, self._update_channel_names],
+            )
         )
 
         self._layer_metadata_update_button = PushButton(
@@ -483,7 +502,7 @@ class UtilitiesContainer(ScrollableContainer):
             label='Dims: ',
             tooltip='Sanity check for available dimensions.',
         )
-        self._image_info_container = Container(
+        self._image_info_container: Container[Widget] = Container(
             widgets=[self._num_scenes_label, self._dim_shape],
             layout='horizontal',
         )
@@ -501,14 +520,14 @@ class UtilitiesContainer(ScrollableContainer):
             value=(0.0000, 1.0000, 1.0000),
             options={'step': 0.0001},
         )
-        self._channel_scale_container = Container(
+        self._channel_scale_container: Container[Widget] = Container(
             widgets=[self._channel_names, self._scale_tuple],
         )
         self._scale_layers_button = PushButton(
             label='Scale Layer(s)',
             tooltip='Scale the selected layer(s) based on the given scale.',
         )
-        self._metadata_button_container = Container(
+        self._metadata_button_container: Container[Widget] = Container(
             widgets=[
                 self._layer_metadata_update_button,
                 self._scale_layers_button,
@@ -516,21 +535,23 @@ class UtilitiesContainer(ScrollableContainer):
             layout='horizontal',
         )
 
-        self._metadata_container = GroupBoxContainer(
-            layout='vertical',
-            name='Metadata',
-            widgets=[
-                self._file_options_container,
-                self._image_info_container,
-                self._channel_scale_container,
-                self._metadata_button_container,
-            ],
-            labels=False,
+        self._metadata_container: GroupBoxContainer[Widget] = (
+            GroupBoxContainer(
+                layout='vertical',
+                name='Metadata',
+                widgets=[
+                    self._file_options_container,
+                    self._image_info_container,
+                    self._channel_scale_container,
+                    self._metadata_button_container,
+                ],
+                labels=False,
+            )
         )
 
-    def _init_scene_container(self):
+    def _init_scene_container(self) -> None:
         """Initialize the scene container, allowing scene saving."""
-        self._scene_container = Container(
+        self._scene_container: Container[Widget] = Container(
             layout='horizontal',
             tooltip='Must be in list index format. Ex: [0, 1, 2] or [5:10]',
         )
@@ -545,7 +566,7 @@ class UtilitiesContainer(ScrollableContainer):
         self._scene_container.append(self._scenes_to_extract)
         self._scene_container.append(self._extract_scenes)
 
-    def _init_save_layers_container(self):
+    def _init_save_layers_container(self) -> None:
         """Initialize the container to save images, labels, and shapes."""
         self._save_layers_button = PushButton(
             text='Selected Layers (TIFF)',
@@ -570,10 +591,12 @@ class UtilitiesContainer(ScrollableContainer):
             'settings, and also it is possible to override the canvas size.',
         )
 
-        self._save_layers_container = GroupBoxContainer(
-            layout='horizontal',
-            name='Export',
-            labels=None,
+        self._save_layers_container: GroupBoxContainer[Widget] = (
+            GroupBoxContainer(
+                layout='horizontal',
+                name='Export',
+                labels=False,
+            )
         )
 
         self._save_layers_container.extend(
@@ -584,9 +607,9 @@ class UtilitiesContainer(ScrollableContainer):
             ]
         )
 
-    def _init_layout(self):
+    def _init_layout(self) -> None:
         """Initialize the layout of the widget."""
-        self._file_group = GroupBoxContainer(
+        self._file_group: GroupBoxContainer[Widget] = GroupBoxContainer(
             widgets=[
                 self._files,
                 self._open_image_container,
@@ -594,7 +617,7 @@ class UtilitiesContainer(ScrollableContainer):
             name='Opening',
             labels=False,
         )
-        self._save_group = GroupBoxContainer(
+        self._save_group: GroupBoxContainer[Widget] = GroupBoxContainer(
             widgets=[
                 self._save_directory_container,
                 self._save_name_container,
@@ -616,7 +639,7 @@ class UtilitiesContainer(ScrollableContainer):
             ]
         )
 
-    def _connect_events(self):
+    def _connect_events(self) -> None:
         """Connect the events of the widgets to respective methods."""
         self._files.changed.connect(self.update_save_directory)
         self._files.changed.connect(self.update_metadata_on_file_select)
@@ -642,13 +665,25 @@ class UtilitiesContainer(ScrollableContainer):
         self._results._on_value_change()
 
     @property
-    def _first_file(self) -> Path:
-        if not self._files.value:
-            raise ValueError('Select a file first.')
-        return self._files.value[0]
+    def _selected_files(self) -> tuple[Path, ...]:
+        files = self._files.value
+        assert isinstance(files, tuple)  # as its mode is EXISTING_FILES
+        return files
 
     @property
-    def p_sizes(self):
+    def _first_file(self) -> Path:
+        if not self._selected_files:
+            raise ValueError('Select a file first.')
+        return self._selected_files[0]
+
+    @property
+    def _save_root(self) -> Path:
+        directory = self._save_directory.value
+        assert isinstance(directory, Path)  # as its mode is a directory
+        return directory
+
+    @property
+    def p_sizes(self) -> PhysicalPixelSizes:
         """Get the physical pixel sizes."""
         from bioio_base.types import PhysicalPixelSizes
 
@@ -658,9 +693,9 @@ class UtilitiesContainer(ScrollableContainer):
             self._scale_tuple.value[2],
         )
 
-    def update_save_directory(self):
+    def update_save_directory(self) -> None:
         """Update the save directory based on the selected files."""
-        if not self._files.value:  # they were cleared
+        if not self._selected_files:  # they were cleared
             return
         if self._save_directory.value == self._default_save_directory:
             self._save_directory.value = self._first_file.parent.parent
@@ -670,10 +705,10 @@ class UtilitiesContainer(ScrollableContainer):
         img: BioImage,
         update_channel_names: bool = True,
         update_scale: bool = True,
-    ):
+    ) -> None:
         """Update the metadata based on the given image."""
-        dims = re.search(r'\[(.*?)\]', str(img.dims)).group(1)
-        self._dim_shape.value = dims
+        dims = re.search(r'\[(.*?)\]', str(img.dims))
+        self._dim_shape.value = dims.group(1) if dims else ''
         self._num_scenes_label.value = str(len(img.scenes))
 
         self._squeezed_dims_order = helpers.get_squeezed_dim_order(img)
@@ -689,13 +724,13 @@ class UtilitiesContainer(ScrollableContainer):
                 img.physical_pixel_sizes.X or 1,
             )
 
-    def update_metadata_on_file_select(self):
+    def update_metadata_on_file_select(self) -> None:
         """Update self._save_name.value and metadata if selected."""
         from ndevio import nImage
 
-        if not self._files.value:  # they were cleared
+        if not self._selected_files:  # they were cleared
             return
-        self._save_name.value = str(self._first_file.stem)
+        self._save_name.value = self._first_file.stem
         img = nImage(self._first_file)
 
         self._update_metadata_from_Image(
@@ -704,7 +739,7 @@ class UtilitiesContainer(ScrollableContainer):
             update_scale=self._update_scale.value,
         )
 
-    def append_scene_to_name(self):
+    def append_scene_to_name(self) -> None:
         """Append the scene to the save name."""
         if self._viewer.layers.selection.active is not None:
             try:
@@ -727,18 +762,18 @@ class UtilitiesContainer(ScrollableContainer):
             scene = re.sub(r'[^\w\s]', '-', img.current_scene)
             self._save_name.value = f'{self._save_name.value}_{scene}'
 
-    def update_metadata_from_layer(self):
+    def update_metadata_from_layer(self) -> None:
         """Update metadata from the selected layer."""
         selected_layer = self._viewer.layers.selection.active
-        try:
-            img = selected_layer.metadata['bioimage']
-            self._update_metadata_from_Image(img)
-
-        except AttributeError:
+        if selected_layer is None:
             self._results.value = (
                 'Tried to update metadata, but no layer selected.'
                 f'\nAt {time.strftime("%H:%M:%S")}'
             )
+            return
+        try:
+            img = selected_layer.metadata['bioimage']
+            self._update_metadata_from_Image(img)
         except KeyError:
             scale = selected_layer.scale
             self._scale_tuple.value = (
@@ -752,15 +787,15 @@ class UtilitiesContainer(ScrollableContainer):
                 f'\nAt {time.strftime("%H:%M:%S")}'
             )
 
-    def open_images(self):
+    def open_images(self) -> None:
         """Open the selected images in the napari viewer with ndevio."""
-        self._viewer.open(self._files.value, plugin='ndevio')
+        self._viewer.open(list(self._selected_files), plugin='ndevio')
 
-    def select_next_images(self):
+    def select_next_images(self) -> None:
         """Open the next set of images in the directory."""
         from natsort import os_sorted
 
-        num_files = self._files.value.__len__()
+        num_files = len(self._selected_files)
 
         first_file = self._first_file
         parent_dir = first_file.parent
@@ -782,18 +817,18 @@ class UtilitiesContainer(ScrollableContainer):
         self._save_name.value = helpers.create_id_string(
             img, next_files[0].stem
         )
-        self._files.value = next_files
+        self._files.value = tuple(next_files)
 
         self.update_metadata_on_file_select()
 
-    def rescale_by(self):
+    def rescale_by(self) -> None:
         """Rescale the selected layers based on the given scale."""
         layers = self._viewer.layers.selection
         scale_tup = self._scale_tuple.value
 
         for layer in layers:
             scale_len = len(layer.scale)
-            layer.scale = scale_tup[-scale_len:]
+            layer.scale = np.asarray(scale_tup[-scale_len:])
 
     def concatenate_layers(
         self,
@@ -806,14 +841,13 @@ class UtilitiesContainer(ScrollableContainer):
         if isinstance(layers, Layer):
             layers = [layers]
 
-        if any(isinstance(layer, ShapesLayer) for layer in layers):
-            shape_to_label_dim = self._get_dims_for_shape_layer()
-
         array_list = []
 
         for layer in layers:
             if isinstance(layer, ShapesLayer):
-                layer_data = layer.to_labels(labels_shape=shape_to_label_dim)
+                layer_data = layer.to_labels(
+                    labels_shape=self._get_dims_for_shape_layer()
+                )
                 layer_data = _as_saveable_labels(layer_data)
             else:
                 # Level 0 of a multiscale layer is the full resolution
@@ -866,11 +900,11 @@ class UtilitiesContainer(ScrollableContainer):
         """Save the selected files as OME-TIFF with threading."""
         from napari.qt import create_worker
 
-        if not self._files.value:
+        if not self._selected_files:
             raise ValueError('Select a file first.')
 
         save_dir = self._determine_save_directory('ConcatenatedImages')
-        save_directory = self._save_directory.value / save_dir
+        save_directory = self._save_root / save_dir
         save_name = self._save_name.value
 
         cnames = self._channel_names.value
@@ -882,7 +916,7 @@ class UtilitiesContainer(ScrollableContainer):
 
         self._concat_worker = create_worker(
             concatenate_and_save_files,
-            file_set=(list(self._files.value), save_name),
+            file_set=(list(self._selected_files), save_name),
             save_directory=save_directory,
             channel_names=channel_names,
             p_sizes=self.p_sizes,
@@ -915,12 +949,12 @@ class UtilitiesContainer(ScrollableContainer):
         """Build list of file sets for batch processing."""
         from natsort import os_sorted
 
-        if not self._files.value:
+        if not self._selected_files:
             return []
 
         parent_dir = self._first_file.parent
         suffix = self._first_file.suffix
-        num_files = len(self._files.value)
+        num_files = len(self._selected_files)
 
         all_files = os_sorted(list(parent_dir.glob(f'*{suffix}')))
 
@@ -950,7 +984,7 @@ class UtilitiesContainer(ScrollableContainer):
         channel_names = ast.literal_eval(cnames) if cnames else None
 
         save_dir = self._determine_save_directory('ConcatenatedImages')
-        save_directory = self._save_directory.value / save_dir
+        save_directory = self._save_root / save_dir
 
         self._progress_bar.label = 'Starting batch...'
         self._set_batch_button_state(running=True)
@@ -965,7 +999,7 @@ class UtilitiesContainer(ScrollableContainer):
             log_header={
                 'Source Directory': str(self._first_file.parent),
                 'Save Directory': str(save_directory),
-                'Files per Set': len(self._files.value),
+                'Files per Set': len(self._selected_files),
                 'Total Sets': len(file_sets),
             },
             threaded=True,
@@ -984,7 +1018,7 @@ class UtilitiesContainer(ScrollableContainer):
         scenes_list = ast.literal_eval(scenes) if scenes else list(img.scenes)
 
         save_dir = self._determine_save_directory('ExtractedScenes')
-        save_directory = self._save_directory.value / save_dir
+        save_directory = self._save_root / save_dir
 
         base_save_name = self._save_name.value.split('.')[0]
 
@@ -1020,7 +1054,9 @@ class UtilitiesContainer(ScrollableContainer):
             f'\nAt {time.strftime("%H:%M:%S")}'
         )
 
-    def _on_scenes_complete(self, scenes_list: list, _=None) -> None:
+    def _on_scenes_complete(
+        self, scenes_list: list[int | str], _: Any = None
+    ) -> None:
         """Handle completion of all scene extractions."""
         self._progress_bar.label = ''
         self._results.value = f'Saved extracted scenes: {scenes_list}\nAt {time.strftime("%H:%M:%S")}'
@@ -1046,7 +1082,7 @@ class UtilitiesContainer(ScrollableContainer):
 
         save_name = f'{self._save_name.value}_figure.png'
         save_path = self._get_save_loc(
-            self._save_directory.value,
+            self._save_root,
             'Figures',
             save_name,
         )
@@ -1069,9 +1105,7 @@ class UtilitiesContainer(ScrollableContainer):
     def canvas_screenshot(self) -> None:
         """Export the current canvas screenshot to the save directory."""
         save_name = f'{self._save_name.value}_canvas.png'
-        save_path = self._get_save_loc(
-            self._save_directory.value, 'Figures', save_name
-        )
+        save_path = self._get_save_loc(self._save_root, 'Figures', save_name)
 
         scale = self._settings.export.canvas_scale
         if self._settings.export.override_canvas_size:
@@ -1123,7 +1157,7 @@ class UtilitiesContainer(ScrollableContainer):
         layer_save_dir = self._determine_save_directory(layer_save_type)
         layer_save_name = f'{self._save_name.value}.tiff'
         layer_save_loc = self._get_save_loc(
-            self._save_directory.value, layer_save_dir, layer_save_name
+            self._save_root, layer_save_dir, layer_save_name
         )
 
         if layer_save_type not in ['Shapes', 'Labels']:
@@ -1168,7 +1202,7 @@ class UtilitiesContainer(ScrollableContainer):
         """Handle successful layer save completion."""
         self._results.value = (
             f'Saved {self._layer_save_type}: '
-            + str(self._save_name.value)
+            + self._save_name.value
             + f'\nAt {time.strftime("%H:%M:%S")}'
         )
 
