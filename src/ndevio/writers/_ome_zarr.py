@@ -39,7 +39,7 @@ import re
 import shutil
 import uuid
 import warnings
-from collections.abc import Callable, Generator, Iterable
+from collections.abc import Callable, Generator, Iterable, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -93,7 +93,7 @@ class _Move(NamedTuple):
 
 def write_layers_to_ome_zarr(
     path: str | Path,
-    layer_data: list[FullLayerDataTuple],
+    layer_data: Sequence[FullLayerDataTuple],
     *,
     overwrite: bool = False,
 ) -> list[str]:
@@ -167,7 +167,7 @@ def write_layers_to_ome_zarr(
 
 
 def napari_write_ome_zarr(
-    path: str, layer_data: list[FullLayerDataTuple]
+    path: str, layer_data: Sequence[FullLayerDataTuple]
 ) -> list[str]:
     """Save from napari, which never replaces a store, or labels in it.
 

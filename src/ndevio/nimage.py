@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     import zarr
     from bioio_base.reader import Reader
     from bioio_base.types import ArrayLike, ImageLike
+    from npe2.types import LayerName
 
     from .utils._channel_display import ChannelDisplay
     from .utils._layer_types import FullLayerDataTuple
@@ -576,9 +577,9 @@ class nImage(BioImage):
 
     def get_layer_data_tuples(
         self,
-        layer_type: str | None = None,
-        channel_types: dict[str, str] | None = None,
-        channel_kwargs: dict[str, dict[str, Any]] | None = None,
+        layer_type: LayerName | None = None,
+        channel_types: Mapping[str, LayerName] | None = None,
+        channel_kwargs: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> list[FullLayerDataTuple]:
         """Build layer data tuples for napari.
 
@@ -716,9 +717,9 @@ class nImage(BioImage):
 
     def _channel_layer_tuples(
         self,
-        layer_type: str | None,
-        channel_types: dict[str, str] | None,
-        channel_kwargs: dict[str, dict[str, Any]] | None,
+        layer_type: LayerName | None,
+        channel_types: Mapping[str, LayerName] | None,
+        channel_kwargs: Mapping[str, Mapping[str, Any]] | None,
     ) -> list[FullLayerDataTuple]:
         """One layer per channel (or one RGB layer) of the current scene."""
         ref = self.reference_xarray
