@@ -31,7 +31,7 @@ from __future__ import annotations
 import logging
 import warnings
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +48,12 @@ if TYPE_CHECKING:
     from bioio_ome_zarr import Reader as OmeZarrReader
 
 
+def multiscales_of(reader: OmeZarrReader) -> list[dict[str, Any]]:
+    """The reader's own list of multiscales, which can be changed in place."""
+    # Any valid JSON, as far as the reader's types say.
+    return cast('list[dict[str, Any]]', reader._multiscales_metadata)
+
+
 def apply_ome_zarr_compat_patches(reader: OmeZarrReader) -> None:
     """Apply all OME-Zarr compatibility patches to *reader*.
 
@@ -61,7 +67,7 @@ def apply_ome_zarr_compat_patches(reader: OmeZarrReader) -> None:
     reader : OmeZarrReader
     """
     reader._multiscales_metadata = [
-        multiscale_as_v05(m) for m in reader._multiscales_metadata
+        multiscale_as_v05(m) for m in multiscales_of(reader)
     ]
     _normalize_v03_string_axes(reader)
     _warn_if_no_coordinate_transforms(reader)
@@ -124,7 +130,7 @@ def _normalize_v03_string_axes(reader: OmeZarrReader) -> None:
     ----------
     reader : OmeZarrReader
     """
-    multiscales = reader._multiscales_metadata
+    multiscales = multiscales_of(reader)
     if not multiscales:
         return
 
@@ -170,7 +176,7 @@ def _warn_if_no_coordinate_transforms(reader: OmeZarrReader) -> None:
     ----------
     reader : OmeZarrReader
     """
-    multiscales = reader._multiscales_metadata
+    multiscales = multiscales_of(reader)
     datasets = multiscales[0].get('datasets', []) if multiscales else []
     if datasets and 'coordinateTransformations' not in datasets[0]:
         version = multiscales[0].get('version', 'unknown (likely 0.1 or 0.2)')
