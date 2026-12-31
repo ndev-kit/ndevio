@@ -619,7 +619,11 @@ class nImage(BioImage):
         if self._is_label_image and not (
             layer_type or channel_types or channel_kwargs
         ):
-            return [self._label_image_tuple()]
+            try:
+                return [self._label_image_tuple()]
+            except KeyError as e:
+                # No axes, in an old or invalid file.  bioio guesses them.
+                logger.warning('Opening labels without their %s.', e)
         channels = self._channel_layer_tuples(
             layer_type, channel_types, channel_kwargs
         )

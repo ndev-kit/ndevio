@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from importlib.util import find_spec
 from typing import TYPE_CHECKING, Any
 
+from ..bioio_plugins._compatibility import multiscale_as_v05
+
 if TYPE_CHECKING:
     import dask.array as da
     import zarr
@@ -136,7 +138,7 @@ def open_multiscale(
     group: zarr.Group,
 ) -> tuple[list[zarr.Array], list[str], list[float], list[str | None]]:
     """The levels, dims, level-0 scale and units of an image or label image."""
-    multiscale = ome_attrs(group)['multiscales'][0]
+    multiscale = multiscale_as_v05(ome_attrs(group)['multiscales'][0])
     datasets = multiscale['datasets']
     arrays = [group[dataset['path']] for dataset in datasets]
     # OME-Zarr 0.3 has plain strings as axes, later versions have dicts.
