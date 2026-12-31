@@ -192,6 +192,8 @@ RGB(A) images are identified by containing the Samples ('S') dimension by bioio,
 
 If an image contains a channel name or file name suggestive of a labels layer, ndevio will add that channel as a labels layer in napari. Mixed image and label files are possible by having information in the channel names (e.g., `["DAPI", "DAPI-labels"]`).
 
+Label images stored inside an OME-Zarr image (its `labels` group) are also added as labels layers, on top of the channels.
+
 ### Customization
 
 If you need different behavior for any of these automated handling rules, please [file an issue] — we may be able to add settings to configure them!
