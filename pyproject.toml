@@ -21,6 +21,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Topic :: Scientific/Engineering :: Image Processing",
+    "Typing :: Typed",
 ]
 requires-python = ">=3.11"
 # napari can be included in dependencies if napari imports are required.
@@ -62,6 +63,8 @@ dev = [
     "npe2>=0.9.0",  # for testing plugin settings
     "bioio-czi>=2.0",  # Include an additional priority reader for development/testing
     "prek>=0.3",  # runs the pre-commit hooks
+    "pyrefly>=1.5.3,<2",  # new versions may find new errors, see cron.yml
+    "types-psutil",
 ]
 
 [project.entry-points."napari.manifest"]
@@ -119,6 +122,22 @@ lint.ignore = [
     "UP006", "UP007", # type annotation. As using magicgui require runtime type annotation then we disable this.
 ]
 fix = true
+
+[tool.pyrefly]
+project-includes = ["src", "scripts", "tests"]
+project-excludes = [
+    "src/ndevio/_version.py",
+]
+python-platform = "all"
+python-version = "3.11"
+
+[tool.pyrefly.errors]
+# `pyrefly suppress --remove-unused=all` removes the comments these find
+unused-ignore = "error"
+unused-type-ignore = "error"
+unannotated-return = "error"
+implicit-any-parameter = "error"
+implicit-any-type-argument = "error"
 
 [tool.pixi.workspace]
 channels = ["conda-forge"]

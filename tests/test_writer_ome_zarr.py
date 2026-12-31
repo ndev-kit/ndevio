@@ -8,23 +8,32 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal, NoReturn
 
 import dask.array as da
 import numpy as np
 import pytest
 import yaozarrs
+import zarr
+from napari.layers import Image, Labels
 
-zarr = pytest.importorskip('zarr')
+from ndevio import nImage, write_layers_to_ome_zarr
+from ndevio.writers._layers import SaveNormalizationError
+from ndevio.writers._ome_zarr import napari_write_ome_zarr
 
-from ndevio import nImage, write_layers_to_ome_zarr  # noqa: E402
-from ndevio.writers._layers import SaveNormalizationError  # noqa: E402
-from ndevio.writers._ome_zarr import napari_write_ome_zarr  # noqa: E402
+if TYPE_CHECKING:
+    from napari import Viewer
+    from npe2._pytest_plugin import TestPluginManager
+
+    from ndevio.writers._layers import FullLayerDataTuple
 
 UM = 'micrometer'
 
 
-def _image(data, name, **attrs):
+def _image(data: Any, name: str, **attrs: Any) -> FullLayerDataTuple:
     base = {
         'name': name,
         'scale': (2.0, 0.5, 0.5),
@@ -34,36 +43,38 @@ def _image(data, name, **attrs):
     return (data, {**base, **attrs}, 'image')
 
 
-def _labels(data, name, **attrs):
+def _labels(data: Any, name: str, **attrs: Any) -> FullLayerDataTuple:
     data_, attrs_, _ = _image(data, name, **attrs)
     return (data_, attrs_, 'labels')
 
 
 @pytest.fixture
-def stack():
+def stack() -> np.ndarray:
     rng = np.random.default_rng(0)
     return rng.integers(0, 4000, (4, 32, 32), dtype=np.uint16)
 
 
 @pytest.fixture
-def mask():
+def mask() -> np.ndarray:
     lab = np.zeros((4, 32, 32), dtype=np.uint32)
     lab[:, 4:10, 4:10] = 1
     lab[:, 20:30, 20:30] = 2
     return lab
 
 
-def _level0(data):
+def _level0(data: Any) -> np.ndarray:
     """Level 0 of layer data, which nImage gives as a list of levels."""
     return np.asarray(data[0] if isinstance(data, list) else data)
 
 
-def _kinds(path):
+def _kinds(path: Path) -> list[str]:
     return [kind for _, _, kind in nImage(path).get_layer_data_tuples()]
 
 
 class TestStoreLayout:
-    def test_is_ngff_05_on_zarr_v3(self, tmp_path, stack):
+    def test_is_ngff_05_on_zarr_v3(
+        self, tmp_path: Path, stack: np.ndarray
+    ) -> None:
         path = tmp_path / 'a.ome.zarr'
         write_layers_to_ome_zarr(str(path), [_image(stack, 'DAPI')])
         meta = json.loads((path / 'zarr.json').read_text())
@@ -71,13 +82,13 @@ class TestStoreLayout:
         assert meta['attributes']['ome']['version'] == '0.5'
 
     def test_labels_group_follows_the_image_label_spec(
-        self, tmp_path, stack, mask
-    ):
+        self, tmp_path: Path, stack: np.ndarray, mask: np.ndarray
+    ) -> None:
         path = tmp_path / 'a.ome.zarr'
         write_layers_to_ome_zarr(
             str(path), [_image(stack, 'DAPI'), _labels(mask, 'nuclei')]
         )
-        root = zarr.open_group(str(path), mode='r')
+        root: Any = zarr.open_group(str(path), mode='r')
         assert root['labels'].attrs['ome'] == {
             'version': '0.5',
             'labels': ['nuclei'],
@@ -88,7 +99,9 @@ class TestStoreLayout:
         assert 'omero' not in ome
         assert 'ndevio' not in root.attrs  # nothing that the spec can't say
 
-    def test_overwrites_an_existing_store(self, tmp_path, stack, mask):
+    def test_overwrites_an_existing_store(
+        self, tmp_path: Path, stack: np.ndarray, mask: np.ndarray
+    ) -> None:
         path = tmp_path / 'a.ome.zarr'
         write_layers_to_ome_zarr(
             str(path), [_image(stack, 'DAPI'), _labels(mask, 'nuclei')]
@@ -118,7 +131,14 @@ class TestValidStores:
             ('several labels alone', 'Image'),
         ],
     )
-    def test_store_is_valid(self, tmp_path, stack, mask, case, expected):
+    def test_store_is_valid(
+        self,
+        tmp_path: Path,
+        stack: np.ndarray,
+        mask: np.ndarray,
+        case: str,
+        expected: str,
+    ) -> None:
         levels = [stack, stack[:, ::2, ::2]]
         time = {
             'scale': (1.0, 2.0, 0.5, 0.5),
@@ -160,7 +180,9 @@ class TestValidStores:
 
 
 class TestImageRoundTrip:
-    def test_names_scale_units_and_data(self, tmp_path, stack):
+    def test_names_scale_units_and_data(
+        self, tmp_path: Path, stack: np.ndarray
+    ) -> None:
         path = tmp_path / 'a.ome.zarr'
         other = stack[::-1].copy()
         write_layers_to_ome_zarr(
@@ -174,7 +196,9 @@ class TestImageRoundTrip:
         np.testing.assert_array_equal(_level0(layers[0][0]), stack)
         np.testing.assert_array_equal(_level0(layers[1][0]), other)
 
-    def test_colour_contrast_and_visibility(self, tmp_path, stack):
+    def test_colour_contrast_and_visibility(
+        self, tmp_path: Path, stack: np.ndarray
+    ) -> None:
         path = tmp_path / 'a.ome.zarr'
         write_layers_to_ome_zarr(
             str(path),
@@ -195,7 +219,9 @@ class TestImageRoundTrip:
         assert 'contrast_limits' not in gfp  # the full uint16 range
         assert gfp['visible'] is False
 
-    def test_multiscale_keeps_its_levels(self, tmp_path, stack):
+    def test_multiscale_keeps_its_levels(
+        self, tmp_path: Path, stack: np.ndarray
+    ) -> None:
         path = tmp_path / 'a.ome.zarr'
         levels = [stack, stack[:, ::2, ::2], stack[:, ::4, ::4]]
         write_layers_to_ome_zarr(str(path), [_image(levels, 'DAPI')])
@@ -206,7 +232,9 @@ class TestImageRoundTrip:
             (4, 8, 8),
         ]
 
-    def test_rgb_splits_to_red_green_blue_channels(self, tmp_path):
+    def test_rgb_splits_to_red_green_blue_channels(
+        self, tmp_path: Path
+    ) -> None:
         path = tmp_path / 'rgb.ome.zarr'
         rgb = np.zeros((10, 12, 3), dtype=np.uint8)
         rgb[..., 0], rgb[..., 1], rgb[..., 2] = 100, 150, 200
@@ -230,7 +258,9 @@ class TestImageRoundTrip:
         colours = [kw['colormap'] for _, kw, _ in img.get_layer_data_tuples()]
         assert colours == ['#ff0000', '#00ff00', '#0000ff']
 
-    def test_rgb_alpha_is_dropped_with_a_warning(self, tmp_path, caplog):
+    def test_rgb_alpha_is_dropped_with_a_warning(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
         path = tmp_path / 'rgba.ome.zarr'
         rgba = np.arange(10 * 12 * 4, dtype=np.uint16).reshape(10, 12, 4)
 
@@ -244,8 +274,8 @@ class TestImageRoundTrip:
 
     @pytest.mark.parametrize('prefix', ['', 'axis '])
     def test_napari_placeholder_axes_and_pixel_units(
-        self, tmp_path, stack, prefix
-    ):
+        self, tmp_path: Path, stack: np.ndarray, prefix: str
+    ) -> None:
         path = tmp_path / 'a.ome.zarr'
         write_layers_to_ome_zarr(
             str(path),
@@ -270,8 +300,8 @@ class TestImageRoundTrip:
 
 class TestLabelsRoundTrip:
     def test_image_and_labels_reopen_as_image_and_labels(
-        self, tmp_path, stack, mask
-    ):
+        self, tmp_path: Path, stack: np.ndarray, mask: np.ndarray
+    ) -> None:
         path = tmp_path / 'a.ome.zarr'
         write_layers_to_ome_zarr(
             str(path), [_image(stack, 'DAPI'), _labels(mask, 'nuclei')]
@@ -283,19 +313,23 @@ class TestLabelsRoundTrip:
         assert kwargs['scale'] == (2.0, 0.5, 0.5)
         np.testing.assert_array_equal(np.asarray(data), mask)
 
-    def test_labels_get_the_image_pyramid(self, tmp_path, stack, mask):
+    def test_labels_get_the_image_pyramid(
+        self, tmp_path: Path, stack: np.ndarray, mask: np.ndarray
+    ) -> None:
         path = tmp_path / 'a.ome.zarr'
         levels = [stack, stack[:, ::2, ::2]]
         write_layers_to_ome_zarr(
             str(path), [_image(levels, 'DAPI'), _labels(mask, 'nuclei')]
         )
-        group = zarr.open_group(str(path), mode='r')['labels/nuclei']
+        group: Any = zarr.open_group(str(path), mode='r')['labels/nuclei']
         assert group['0'].shape == (4, 32, 32)
         assert group['1'].shape == (4, 16, 16)
         # Nearest-neighbour: the coarse level holds only real label values.
         assert set(np.unique(group['1'][:])) == {0, 1, 2}
 
-    def test_direct_label_colours(self, tmp_path, stack, mask):
+    def test_direct_label_colours(
+        self, tmp_path: Path, stack: np.ndarray, mask: np.ndarray
+    ) -> None:
         path = tmp_path / 'a.ome.zarr'
         colormap = {None: (0.5, 0.5, 0.5, 1), 1: (1, 0, 0, 1), 2: (0, 0, 1, 1)}
         write_layers_to_ome_zarr(
@@ -318,19 +352,23 @@ class TestLabelsRoundTrip:
         ],
     )
     def test_images_with_a_name_like_labels_stay_images(
-        self, tmp_path, stack, file, name
-    ):
+        self, tmp_path: Path, stack: np.ndarray, file: str, name: str
+    ) -> None:
         path = tmp_path / f'{file}.ome.zarr'
         write_layers_to_ome_zarr(str(path), [_image(stack, name)])
         assert _kinds(path) == ['image']
 
-    def test_labels_alone_reopen_as_labels(self, tmp_path, mask):
+    def test_labels_alone_reopen_as_labels(
+        self, tmp_path: Path, mask: np.ndarray
+    ) -> None:
         """Nothing in the names says that these are labels."""
         path = tmp_path / 'a.ome.zarr'
         write_layers_to_ome_zarr(str(path), [_labels(mask, 'manual')])
         assert _kinds(path) == ['labels']
 
-    def test_one_labels_layer_alone_is_an_image_label(self, tmp_path, mask):
+    def test_one_labels_layer_alone_is_an_image_label(
+        self, tmp_path: Path, mask: np.ndarray
+    ) -> None:
         """The spec's own marker, so that other tools see labels too."""
         path = tmp_path / 'a.ome.zarr'
         red = {None: (0.5, 0.5, 0.5, 1), 1: (1, 0, 0, 1)}
@@ -338,7 +376,7 @@ class TestLabelsRoundTrip:
         write_layers_to_ome_zarr(
             str(path), [_labels(levels, 'manual', colormap=red)]
         )
-        root = zarr.open_group(str(path), mode='r')
+        root: Any = zarr.open_group(str(path), mode='r')
         ome = root.attrs['ome']
         assert set(root.attrs) == {'ome'}
         assert ome['image-label']['version'] == '0.5'
@@ -358,8 +396,8 @@ class TestLabelsRoundTrip:
         assert kwargs['colormap'][1] == pytest.approx((1, 0, 0, 1))
 
     def test_labels_inside_an_image_open_by_their_own_path(
-        self, tmp_path, stack, mask
-    ):
+        self, tmp_path: Path, stack: np.ndarray, mask: np.ndarray
+    ) -> None:
         path = tmp_path / 'a.ome.zarr'
         write_layers_to_ome_zarr(
             str(path), [_image(stack, 'DAPI'), _labels(mask, 'nuclei')]
@@ -368,16 +406,20 @@ class TestLabelsRoundTrip:
         (path / 'labels' / 'nuclei').rename(alone)
         assert _kinds(alone) == ['labels']
 
-    def test_float_label_image_opens_as_an_image(self, tmp_path, stack):
+    def test_float_label_image_opens_as_an_image(
+        self, tmp_path: Path, stack: np.ndarray
+    ) -> None:
         """napari refuses float labels."""
         path = tmp_path / 'a.ome.zarr'
         write_layers_to_ome_zarr(str(path), [_image(stack / 2, 'DAPI')])
-        root = zarr.open_group(str(path), mode='r+')
+        root: Any = zarr.open_group(str(path), mode='r+')
         ome = {**root.attrs['ome'], 'image-label': {'version': '0.5'}}
         root.attrs.put({'ome': ome})
         assert _kinds(path) == ['image']
 
-    def test_several_labels_layers_alone(self, tmp_path, mask):
+    def test_several_labels_layers_alone(
+        self, tmp_path: Path, mask: np.ndarray
+    ) -> None:
         path = tmp_path / 'a.ome.zarr'
         write_layers_to_ome_zarr(
             str(path), [_labels(mask, 'a'), _labels(mask * 3, 'b')]
@@ -386,7 +428,9 @@ class TestLabelsRoundTrip:
         assert [kind for _, _, kind in layers] == ['labels', 'labels']
         assert [kw['name'][:4] for _, kw, _ in layers] == ['a ::', 'b ::']
 
-    def test_caller_override_beats_the_recorded_type(self, tmp_path, mask):
+    def test_caller_override_beats_the_recorded_type(
+        self, tmp_path: Path, mask: np.ndarray
+    ) -> None:
         path = tmp_path / 'a.ome.zarr'
         write_layers_to_ome_zarr(str(path), [_labels(mask, 'manual')])
         tuples = nImage(path).get_layer_data_tuples(layer_type='image')
@@ -394,8 +438,12 @@ class TestLabelsRoundTrip:
 
     @pytest.mark.parametrize('with_image', [True, False])
     def test_boolean_labels_are_saved_as_integers(
-        self, tmp_path, stack, mask, with_image
-    ):
+        self,
+        tmp_path: Path,
+        stack: np.ndarray,
+        mask: np.ndarray,
+        with_image: bool,
+    ) -> None:
         """OME-Zarr only allows integers, and strict readers check."""
         path = tmp_path / 'a.ome.zarr'
         labels = _labels(mask > 0, 'a')
@@ -406,13 +454,17 @@ class TestLabelsRoundTrip:
         assert saved.dtype == 'uint8'
         np.testing.assert_array_equal(np.squeeze(saved[:]), mask > 0)
 
-    def test_labels_must_be_integers(self, tmp_path, mask):
+    def test_labels_must_be_integers(
+        self, tmp_path: Path, mask: np.ndarray
+    ) -> None:
         with pytest.raises(SaveNormalizationError, match='must be integers'):
             write_layers_to_ome_zarr(
                 str(tmp_path / 'a.ome.zarr'), [_labels(mask / 2, 'a')]
             )
 
-    def test_labels_must_share_the_image_grid(self, tmp_path, stack, mask):
+    def test_labels_must_share_the_image_grid(
+        self, tmp_path: Path, stack: np.ndarray, mask: np.ndarray
+    ) -> None:
         with pytest.raises(
             SaveNormalizationError, match='same axes and shape'
         ):
@@ -425,7 +477,9 @@ class TestLabelsRoundTrip:
 class TestNapariLayers:
     """Layers as napari hands them to a writer: ``as_layer_data_tuple()``."""
 
-    def test_napari_layer_state_round_trips(self, tmp_path, stack, mask):
+    def test_napari_layer_state_round_trips(
+        self, tmp_path: Path, stack: np.ndarray, mask: np.ndarray
+    ) -> None:
         layers_mod = pytest.importorskip('napari.layers')
         image = layers_mod.Image(
             stack,
@@ -466,15 +520,19 @@ class TestNapariLayers:
 
 
 @pytest.fixture
-def ndevio_plugin(npe2pm):
+def ndevio_plugin(npe2pm: TestPluginManager) -> Iterator[None]:
     """Register ndevio, which older napari hides from test viewers."""
     with npe2pm.tmp_plugin(package='ndevio'):
         yield
 
 
 def test_viewer_save_and_reopen(
-    make_napari_viewer, ndevio_plugin, tmp_path, stack, mask
-):
+    make_napari_viewer: Callable[..., Viewer],
+    ndevio_plugin: None,
+    tmp_path: Path,
+    stack: np.ndarray,
+    mask: np.ndarray,
+) -> None:
     """Save from a viewer with napari's own save, open it again."""
     viewer = make_napari_viewer()
     viewer.add_image(
@@ -492,11 +550,9 @@ def test_viewer_save_and_reopen(
 
     viewer.layers.clear()
     viewer.open(str(path), plugin='ndevio')
-    assert [type(layer).__name__ for layer in viewer.layers] == [
-        'Image',
-        'Labels',
-    ]
     image, labels = viewer.layers
+    assert isinstance(image, Image)
+    assert isinstance(labels, Labels)
     assert image.colormap.name == 'cyan'
     assert tuple(image.contrast_limits) == (50, 1500)
     assert labels.name.startswith('nuclei')
@@ -504,8 +560,12 @@ def test_viewer_save_and_reopen(
 
 
 def test_viewer_says_why_it_does_not_save(
-    make_napari_viewer, ndevio_plugin, tmp_path, stack, mask
-):
+    make_napari_viewer: Callable[..., Viewer],
+    ndevio_plugin: None,
+    tmp_path: Path,
+    stack: np.ndarray,
+    mask: np.ndarray,
+) -> None:
     """Open a multiscale image, add labels, save over it."""
     path = tmp_path / 'a.ome.zarr'
     write_layers_to_ome_zarr(
@@ -522,8 +582,12 @@ def test_viewer_says_why_it_does_not_save(
 
 
 def test_viewer_adds_labels_to_a_saved_image(
-    make_napari_viewer, ndevio_plugin, tmp_path, stack, mask
-):
+    make_napari_viewer: Callable[..., Viewer],
+    ndevio_plugin: None,
+    tmp_path: Path,
+    stack: np.ndarray,
+    mask: np.ndarray,
+) -> None:
     """Save the image, then save only the labels to the same path."""
     path = tmp_path / 'a.ome.zarr'
     viewer = make_napari_viewer()
@@ -535,6 +599,7 @@ def test_viewer_adds_labels_to_a_saved_image(
     viewer.layers.save(str(path), selected=True, plugin='ndevio')
 
     # The labels are in the store now, and napari never replaces those.
+    # pyrefly: ignore[bad-argument-type]  # numpy's stubs are too strict
     labels.data = mask * 3
     with pytest.raises(FileExistsError, match='^Rename the layer: nuclei'):
         viewer.layers.save(str(path), selected=True, plugin='ndevio')
@@ -542,14 +607,20 @@ def test_viewer_adds_labels_to_a_saved_image(
     viewer.layers.clear()
     viewer.open(str(path), plugin='ndevio')
     image, labels = viewer.layers
+    assert isinstance(image, Image)
+    assert isinstance(labels, Labels)
     np.testing.assert_array_equal(_level0(image.data), stack)
     np.testing.assert_array_equal(np.asarray(labels.data), mask)
     assert _hashes(path) == image_files
 
 
 def test_viewer_says_why_layers_do_not_fit(
-    make_napari_viewer, ndevio_plugin, tmp_path, stack, mask
-):
+    make_napari_viewer: Callable[..., Viewer],
+    ndevio_plugin: None,
+    tmp_path: Path,
+    stack: np.ndarray,
+    mask: np.ndarray,
+) -> None:
     viewer = make_napari_viewer()
     viewer.add_image(stack)
     viewer.add_labels(mask[:, :16])
@@ -563,8 +634,12 @@ class TestReplacingAStore:
 
     @pytest.mark.parametrize('opened_with', ['ndevio', 'dask', 'zarr'])
     def test_a_store_that_a_layer_reads_from_is_not_replaced(
-        self, tmp_path, stack, mask, opened_with
-    ):
+        self,
+        tmp_path: Path,
+        stack: np.ndarray,
+        mask: np.ndarray,
+        opened_with: str,
+    ) -> None:
         """The open layer would read zeros, and the next save write them."""
         import dask.array as da
 
@@ -592,11 +667,20 @@ class TestReplacingAStore:
     @pytest.mark.parametrize('key', ['bioformats2raw.layout', 'plate', 'well'])
     @pytest.mark.parametrize('zarr_format', [2, 3])
     def test_several_images_are_never_replaced(
-        self, tmp_path, stack, mask, zarr_format, key, kind, overwrite
-    ):
+        self,
+        tmp_path: Path,
+        stack: np.ndarray,
+        mask: np.ndarray,
+        zarr_format: Literal[2, 3],
+        key: str,
+        kind: str,
+        overwrite: bool,
+    ) -> None:
         path = tmp_path / 'a.ome.zarr'
-        attrs = {key: 3} if zarr_format == 2 else {'ome': {key: 3}}
-        root = zarr.open_group(
+        attrs: dict[str, Any] = (
+            {key: 3} if zarr_format == 2 else {'ome': {key: 3}}
+        )
+        root: Any = zarr.open_group(
             str(path), mode='w', zarr_format=zarr_format, attributes=attrs
         )
         root.create_array('1/0', data=stack)
@@ -612,11 +696,13 @@ class TestReplacingAStore:
         }[kind]
         with pytest.raises(FileExistsError, match=message):
             write_layers_to_ome_zarr(str(path), [layer], overwrite=overwrite)
-        root = zarr.open_group(str(path), mode='r')
+        root: Any = zarr.open_group(str(path), mode='r')
         assert root.attrs.asdict() == attrs
         np.testing.assert_array_equal(root['1/0'][:], stack)
 
-    def test_labels_alone_replace_labels_alone(self, tmp_path, mask):
+    def test_labels_alone_replace_labels_alone(
+        self, tmp_path: Path, mask: np.ndarray
+    ) -> None:
         path = tmp_path / 'a.ome.zarr'
         write_layers_to_ome_zarr(str(path), [_labels(mask, 'nuclei')])
         write_layers_to_ome_zarr(
@@ -626,15 +712,19 @@ class TestReplacingAStore:
         assert kind == 'labels'
         np.testing.assert_array_equal(_level0(data), mask * 3)
 
-    def test_labels_alone_replace_a_plain_array(self, tmp_path, mask):
+    def test_labels_alone_replace_a_plain_array(
+        self, tmp_path: Path, mask: np.ndarray
+    ) -> None:
         path = tmp_path / 'a.zarr'
-        zarr.save_array(str(path), mask)
+        zarr.create_array(str(path), data=mask)
         write_layers_to_ome_zarr(
             str(path), [_labels(mask, 'nuclei')], overwrite=True
         )
         assert _kinds(path) == ['labels']
 
-    def test_layers_that_read_from_another_store(self, tmp_path, stack):
+    def test_layers_that_read_from_another_store(
+        self, tmp_path: Path, stack: np.ndarray
+    ) -> None:
         first, second = tmp_path / 'a.ome.zarr', tmp_path / 'b.ome.zarr'
         levels = [stack, stack[:, ::2, ::2]]
         for path in (first, second):
@@ -649,10 +739,12 @@ class TestReplacingAStore:
             _level0(nImage(second).layer_data), stack
         )
 
-    def test_a_failed_save_leaves_the_old_store(self, tmp_path, stack):
+    def test_a_failed_save_leaves_the_old_store(
+        self, tmp_path: Path, stack: np.ndarray
+    ) -> None:
         import dask.array as da
 
-        def fail(block):
+        def fail(block: np.ndarray) -> NoReturn:
             raise RuntimeError('disk on fire')
 
         path = tmp_path / 'a.ome.zarr'
@@ -669,7 +761,9 @@ class TestReplacingAStore:
         np.testing.assert_array_equal(_level0(img.layer_data), stack)
         assert [p.name for p in tmp_path.iterdir()] == ['a.ome.zarr']
 
-    def test_refuses_without_overwrite(self, tmp_path, stack, mask):
+    def test_refuses_without_overwrite(
+        self, tmp_path: Path, stack: np.ndarray, mask: np.ndarray
+    ) -> None:
         path = tmp_path / 'a.ome.zarr'
         write_layers_to_ome_zarr(
             str(path), [_image(stack, 'DAPI'), _labels(mask, 'nuclei')]
@@ -680,13 +774,17 @@ class TestReplacingAStore:
 
     @pytest.mark.parametrize('restores', [True, False])
     def test_a_failed_swap_never_deletes_the_old_store(
-        self, tmp_path, stack, monkeypatch, restores
-    ):
+        self,
+        tmp_path: Path,
+        stack: np.ndarray,
+        monkeypatch: pytest.MonkeyPatch,
+        restores: bool,
+    ) -> None:
         path = tmp_path / 'a.ome.zarr'
         write_layers_to_ome_zarr(str(path), [_image(stack, 'DAPI')])
         rename = Path.rename
 
-        def fail(self, target):
+        def fail(self: Path, target: Path) -> Path:
             if self.name == 'new' or (self.name == 'old' and not restores):
                 raise PermissionError('in use')
             return rename(self, target)
@@ -697,10 +795,12 @@ class TestReplacingAStore:
                 str(path), [_image(stack, 'GFP')], overwrite=True
             )
         (kept,) = [path] if restores else tmp_path.glob('.*.tmp/old')
-        root = zarr.open_group(str(kept), mode='r')
+        root: Any = zarr.open_group(str(kept), mode='r')
         assert root.attrs['ome']['omero']['channels'][0]['label'] == 'DAPI'
 
-    def test_a_folder_that_is_not_zarr_is_not_replaced(self, tmp_path, stack):
+    def test_a_folder_that_is_not_zarr_is_not_replaced(
+        self, tmp_path: Path, stack: np.ndarray
+    ) -> None:
         path = tmp_path / 'mine.zarr'
         path.mkdir()
         (path / 'notes.txt').write_text('keep me')
@@ -710,14 +810,14 @@ class TestReplacingAStore:
             )
         assert (path / 'notes.txt').read_text() == 'keep me'
 
-    def test_remote_destinations_are_refused(self, stack):
+    def test_remote_destinations_are_refused(self, stack: np.ndarray) -> None:
         with pytest.raises(SaveNormalizationError, match='local'):
             write_layers_to_ome_zarr(
                 's3://bucket/a.ome.zarr', [_image(stack, 'DAPI')]
             )
 
 
-def _hashes(path):
+def _hashes(path: Path) -> dict[str, str]:
     """What every file outside ``labels/`` holds."""
     return {
         str(file.relative_to(path)): hashlib.sha256(
@@ -728,21 +828,36 @@ def _hashes(path):
     }
 
 
-def _all_files(path):
+def _all_files(path: Path) -> dict[Path, bytes]:
     return {p: p.read_bytes() for p in path.rglob('*') if p.is_file()}
 
 
-@pytest.fixture(params=['0.4', '0.5'])
-def image_store(request, tmp_path, stack):
+@dataclass
+class ImageStore:
     """Make an image store as other tools do, with C and size-1 axes."""
-    from bioio_ome_zarr.writers import OMEZarrWriter
 
-    def _make(dims='tczyx', data=stack, levels=2, name='a.ome.zarr'):
+    folder: Path
+    stack: np.ndarray
+    version: str  # of NGFF
+
+    def __call__(
+        self,
+        dims: str = 'tczyx',
+        data: np.ndarray | None = None,
+        levels: int = 2,
+        name: str = 'a.ome.zarr',
+    ) -> Path:
+        from bioio_ome_zarr.writers import OMEZarrWriter
+
+        if data is None:
+            data = self.stack
         big = 'zyx' if 'z' in dims else 'tyx'
-        sizes = dict(zip(big[-data.ndim :], data.shape, strict=True))
+        sizes: dict[str, int] = dict(
+            zip(big[-data.ndim :], data.shape, strict=True)
+        )
         shape = tuple(sizes.get(d, 1) for d in dims)
         scale = {'t': 3.0, 'c': 1.0, 'z': 2.0, 'y': 0.5, 'x': 0.5}
-        path = tmp_path / name
+        path = self.folder / name
         writer = OMEZarrWriter(
             store=str(path),
             level_shapes=[
@@ -750,7 +865,7 @@ def image_store(request, tmp_path, stack):
                 for i in range(levels)
             ],
             dtype=data.dtype,
-            zarr_format=2 if request.param == '0.4' else 3,
+            zarr_format=2 if self.version == '0.4' else 3,
             axes_names=list(dims),
             axes_units=[UM if d in 'zyx' else None for d in dims],
             physical_pixel_size=[scale[d] for d in dims],
@@ -760,12 +875,16 @@ def image_store(request, tmp_path, stack):
         )
         return path
 
-    _make.version = request.param
-    return _make
+
+@pytest.fixture(params=['0.4', '0.5'])
+def image_store(
+    request: pytest.FixtureRequest, tmp_path: Path, stack: np.ndarray
+) -> ImageStore:
+    return ImageStore(tmp_path, stack, request.param)
 
 
-def _ome(group):
-    attrs = group.attrs.asdict()
+def _ome(group: Any) -> dict[str, Any]:
+    attrs: dict[str, Any] = group.attrs.asdict()
     return attrs.get('ome', attrs)
 
 
@@ -783,8 +902,15 @@ class TestAddingLabels:
         ],
     )
     def test_the_image_stays_and_the_labels_come_back(
-        self, image_store, stack, mask, dims, shape, axes, scale
-    ):
+        self,
+        image_store: ImageStore,
+        stack: np.ndarray,
+        mask: np.ndarray,
+        dims: str,
+        shape: tuple[int, ...],
+        axes: str,
+        scale: tuple[float, ...],
+    ) -> None:
         data, labels = stack, mask
         if len(shape) == 2:
             data, labels = stack[0], mask[0]
@@ -815,7 +941,7 @@ class TestAddingLabels:
         assert [str(u) for u in kwargs['units'][-2:]] == [UM, UM]
         assert kwargs['colormap'][1] == pytest.approx((1, 0, 0, 1))
 
-        root = zarr.open_group(str(path), mode='r')
+        root: Any = zarr.open_group(str(path), mode='r')
         group = root['labels/nuclei']
         assert group.metadata.zarr_format == root.metadata.zarr_format
         assert _ome(group)['image-label']['version'] == image_store.version
@@ -833,18 +959,22 @@ class TestAddingLabels:
 
     @pytest.mark.parametrize('consolidated', [False, True])
     def test_next_to_existing_labels(
-        self, image_store, stack, mask, consolidated
-    ):
+        self,
+        image_store: ImageStore,
+        stack: np.ndarray,
+        mask: np.ndarray,
+        consolidated: bool,
+    ) -> None:
         path = image_store()
         write_layers_to_ome_zarr(str(path), [_labels(mask, 'old')])
-        group = zarr.open_group(str(path / 'labels'), mode='r+')
-        attrs = group.attrs.asdict()
+        group: Any = zarr.open_group(str(path / 'labels'), mode='r+')
+        attrs: dict[str, Any] = group.attrs.asdict()
         attrs.get('ome', attrs)['theirs'] = attrs['mine'] = {'a': 1}
         group.attrs.put(attrs)
         if consolidated:
             zarr.consolidate_metadata(str(path))
         old_files = _all_files(path / 'labels/old')
-        root_attrs = zarr.open_group(str(path), mode='r').attrs.asdict()
+        root_attrs: Any = zarr.open_group(str(path), mode='r').attrs.asdict()
 
         # Each gets the image's levels, so theirs and their types may differ.
         pyramid = [mask * 3, (mask * 3)[:, ::2, ::2]]
@@ -853,7 +983,7 @@ class TestAddingLabels:
             [_labels(pyramid, 'a'), _labels(mask.astype('int64'), 'b')],
         )
 
-        root = zarr.open_group(str(path), mode='r')
+        root: Any = zarr.open_group(str(path), mode='r')
         is_consolidated = root.metadata.consolidated_metadata is not None
         assert is_consolidated == consolidated
         assert root.attrs.asdict() == root_attrs
@@ -868,7 +998,9 @@ class TestAddingLabels:
         ):
             np.testing.assert_array_equal(data, expected)
 
-    def test_a_taken_name(self, image_store, mask):
+    def test_a_taken_name(
+        self, image_store: ImageStore, mask: np.ndarray
+    ) -> None:
         path = image_store()
         write_layers_to_ome_zarr(
             str(path), [_labels(mask, 'keep'), _labels(mask, 'nuclei')]
@@ -890,7 +1022,9 @@ class TestAddingLabels:
         np.testing.assert_array_equal(np.asarray(labels[0][0]), mask)
         np.testing.assert_array_equal(np.asarray(labels[1][0]), mask * 3)
 
-    def test_labels_read_from_the_store(self, image_store, mask):
+    def test_labels_read_from_the_store(
+        self, image_store: ImageStore, mask: np.ndarray
+    ) -> None:
         """Replacing data that is still being read would lose it."""
         import dask.array as da
 
@@ -916,10 +1050,20 @@ class TestAddingLabels:
         ],
         ids=['shape', '2D slice', 'axes', 'scale'],
     )
-    def test_labels_that_do_not_fit(self, image_store, mask, change, message):
+    def test_labels_that_do_not_fit(
+        self,
+        image_store: ImageStore,
+        mask: np.ndarray,
+        change: dict[str, Any],
+        message: str,
+    ) -> None:
         path = image_store()
         before = _all_files(path)
-        attrs = {'scale': (2.0, 0.5, 0.5), 'axis_labels': 'ZYX', **change}
+        attrs: dict[str, Any] = {
+            'scale': (2.0, 0.5, 0.5),
+            'axis_labels': 'ZYX',
+            **change,
+        }
         data = mask[attrs.pop('data', ...)]
         attrs['axis_labels'] = tuple(attrs['axis_labels'])[-data.ndim :]
         attrs['units'] = None
@@ -931,7 +1075,9 @@ class TestAddingLabels:
             )
         assert _all_files(path) == before
 
-    def test_scale_may_be_rounded(self, image_store, mask):
+    def test_scale_may_be_rounded(
+        self, image_store: ImageStore, mask: np.ndarray
+    ) -> None:
         path = image_store()
         write_layers_to_ome_zarr(
             str(path), [_labels(mask, 'nuclei', scale=(2.0, 0.50001, 0.5))]
@@ -942,11 +1088,17 @@ class TestAddingLabels:
     @pytest.mark.parametrize('has_labels', [False, True])
     @pytest.mark.parametrize('step', ['write', 'move', 'list', 'consolidate'])
     def test_a_failure_leaves_the_store_as_it_was(
-        self, image_store, mask, monkeypatch, tmp_path, has_labels, step
-    ):
+        self,
+        image_store: ImageStore,
+        mask: np.ndarray,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        has_labels: bool,
+        step: str,
+    ) -> None:
         import dask.array as da
 
-        def fail(*args, **kwargs):
+        def fail(*args: Any, **kwargs: Any) -> NoReturn:
             raise OSError('disk full')
 
         path = image_store()
@@ -966,7 +1118,7 @@ class TestAddingLabels:
         else:
             rename, last = Path.rename, 'other' if step == 'move' else None
 
-            def fail_at(self, target):
+            def fail_at(self: Path, target: Path) -> Path:
                 if self.parent.name == 'new' and (
                     self.name == last if last else self.is_file()
                 ):
@@ -983,9 +1135,12 @@ class TestAddingLabels:
         assert [p.name for p in tmp_path.iterdir()] == ['a.ome.zarr']
 
     def test_a_store_that_cannot_be_changed(
-        self, image_store, mask, monkeypatch
-    ):
-        def fail(self, target):
+        self,
+        image_store: ImageStore,
+        mask: np.ndarray,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        def fail(self: Path, target: Path) -> NoReturn:
             raise PermissionError('denied')
 
         path = image_store()
@@ -993,12 +1148,14 @@ class TestAddingLabels:
         with pytest.raises(PermissionError, match='^Read-only or in use'):
             write_layers_to_ome_zarr(str(path), [_labels(mask, 'nuclei')])
 
-    def test_one_image_of_several(self, image_store, mask):
+    def test_one_image_of_several(
+        self, image_store: ImageStore, mask: np.ndarray
+    ) -> None:
         from bioio_ome_zarr import Reader
 
         path = image_store(name='several.zarr/0')
-        zarr_format = zarr.open_group(str(path)).metadata.zarr_format
-        attrs = {'bioformats2raw.layout': 3}
+        zarr_format: Any = zarr.open_group(str(path)).metadata.zarr_format
+        attrs: dict[str, Any] = {'bioformats2raw.layout': 3}
         zarr.open_group(
             str(path.parent),
             mode='a',
@@ -1012,9 +1169,11 @@ class TestAddingLabels:
         assert not list(path.parent.glob('.*.tmp'))
 
     @pytest.mark.parametrize('version', [None, '0.1', '0.3', '0.6'])
-    def test_other_versions_are_refused(self, image_store, mask, version):
+    def test_other_versions_are_refused(
+        self, image_store: ImageStore, mask: np.ndarray, version: str | None
+    ) -> None:
         path = image_store()
-        root = zarr.open_group(str(path), mode='r+')
+        root: Any = zarr.open_group(str(path), mode='r+')
         attrs = root.attrs.asdict()
         holder = attrs.get('ome') or attrs['multiscales'][0]
         holder['version'] = version
@@ -1027,8 +1186,8 @@ class TestAddingLabels:
         assert _all_files(path) == before
 
     def test_image_and_labels_still_replace_the_store(
-        self, image_store, stack, mask
-    ):
+        self, image_store: ImageStore, stack: np.ndarray, mask: np.ndarray
+    ) -> None:
         path = image_store()
         write_layers_to_ome_zarr(str(path), [_labels(mask, 'old')])
         write_layers_to_ome_zarr(
@@ -1036,7 +1195,7 @@ class TestAddingLabels:
             [_image(stack, 'DAPI'), _labels(mask, 'new')],
             overwrite=True,
         )
-        root = zarr.open_group(str(path), mode='r')
+        root: Any = zarr.open_group(str(path), mode='r')
         assert _ome(root['labels'])['labels'] == ['new']
 
 
@@ -1047,8 +1206,12 @@ class TestSavingInsideAStore:
         'folder', ['.', '0', 'labels', 'labels/old', 'labels/old/0']
     )
     def test_labels_are_added_to_the_image(
-        self, image_store, stack, mask, folder
-    ):
+        self,
+        image_store: ImageStore,
+        stack: np.ndarray,
+        mask: np.ndarray,
+        folder: str,
+    ) -> None:
         path = image_store()
         write_layers_to_ome_zarr(str(path), [_labels(mask, 'old')])
         before = _hashes(path)
@@ -1067,7 +1230,11 @@ class TestSavingInsideAStore:
         np.testing.assert_array_equal(np.asarray(new[0]), mask * 3)
         assert new[1]['name'].startswith('nuclei')
 
-    def test_one_image_of_several(self, image_store, mask):
+    def test_one_image_of_several(
+        self,
+        image_store: ImageStore,
+        mask: np.ndarray,
+    ) -> None:
         path = image_store(name='several.zarr/0')
         root = path.parent
         zarr_format = zarr.open_group(str(path)).metadata.zarr_format
@@ -1087,7 +1254,12 @@ class TestSavingInsideAStore:
         assert written == [str(path)]
         assert (path / 'labels' / 'nuclei').is_dir()
 
-    def test_images_are_refused(self, image_store, stack, mask):
+    def test_images_are_refused(
+        self,
+        image_store: ImageStore,
+        stack: np.ndarray,
+        mask: np.ndarray,
+    ) -> None:
         path = image_store()
         before = _all_files(path)
         layers = [_image(stack, 'DAPI'), _labels(mask, 'nuclei')]
@@ -1095,7 +1267,11 @@ class TestSavingInsideAStore:
             napari_write_ome_zarr(str(path / 'x.ome.zarr'), layers)
         assert _all_files(path) == before
 
-    def test_labels_are_refused_without_an_image(self, tmp_path, mask):
+    def test_labels_are_refused_without_an_image(
+        self,
+        tmp_path: Path,
+        mask: np.ndarray,
+    ) -> None:
         path = tmp_path / 'a.ome.zarr'
         layer = _labels(mask, 'nuclei')
         write_layers_to_ome_zarr(str(path), [layer])
@@ -1106,7 +1282,9 @@ class TestSavingInsideAStore:
 
 
 class TestAxes:
-    def test_time_comes_before_channel(self, tmp_path, stack):
+    def test_time_comes_before_channel(
+        self, tmp_path: Path, stack: np.ndarray
+    ) -> None:
         """NGFF: time first, then channel, then space."""
         path = tmp_path / 't.ome.zarr'
         attrs = {
@@ -1119,7 +1297,7 @@ class TestAxes:
             str(path),
             [_image(stack, 'a', **attrs), _image(other, 'b', **attrs)],
         )
-        ome = zarr.open_group(str(path), mode='r').attrs['ome']
+        ome: Any = zarr.open_group(str(path), mode='r').attrs['ome']
         axes = ome['multiscales'][0]['axes']
         assert [ax['name'] for ax in axes] == ['t', 'c', 'y', 'x']
         img = nImage(path)
@@ -1129,7 +1307,9 @@ class TestAxes:
         np.testing.assert_array_equal(_level0(layers[0][0]), stack)
         np.testing.assert_array_equal(_level0(layers[1][0]), other)
 
-    def test_only_some_axes_named(self, tmp_path, stack):
+    def test_only_some_axes_named(
+        self, tmp_path: Path, stack: np.ndarray
+    ) -> None:
         path = tmp_path / 'a.ome.zarr'
         write_layers_to_ome_zarr(
             str(path), [_image(stack, 'a', axis_labels=('-3', 'y', 'x'))]
@@ -1140,7 +1320,9 @@ class TestAxes:
         'names',
         [('C', 'Y', 'X'), ('plane', 'row', 'col'), ('Z', 'T', 'X')],
     )
-    def test_axes_ngff_cannot_hold_are_refused(self, tmp_path, stack, names):
+    def test_axes_ngff_cannot_hold_are_refused(
+        self, tmp_path: Path, stack: np.ndarray, names: tuple[str, ...]
+    ) -> None:
         with pytest.raises(SaveNormalizationError, match='axes'):
             write_layers_to_ome_zarr(
                 str(tmp_path / 'a.ome.zarr'),
@@ -1149,14 +1331,18 @@ class TestAxes:
 
 
 class TestStacking:
-    def test_images_must_share_a_shape(self, tmp_path, stack):
+    def test_images_must_share_a_shape(
+        self, tmp_path: Path, stack: np.ndarray
+    ) -> None:
         with pytest.raises(SaveNormalizationError, match='share shape'):
             write_layers_to_ome_zarr(
                 str(tmp_path / 'a.ome.zarr'),
                 [_image(stack, 'a'), _image(stack[:, :16], 'b')],
             )
 
-    def test_images_must_share_every_level_shape(self, tmp_path, stack):
+    def test_images_must_share_every_level_shape(
+        self, tmp_path: Path, stack: np.ndarray
+    ) -> None:
         half, quarter = stack[:, ::2, ::2], stack[:, ::4, ::4]
         with pytest.raises(SaveNormalizationError, match='shape of every'):
             write_layers_to_ome_zarr(
@@ -1165,8 +1351,8 @@ class TestStacking:
             )
 
     def test_dtypes_with_no_exact_common_type_are_refused(
-        self, tmp_path, stack
-    ):
+        self, tmp_path: Path, stack: np.ndarray
+    ) -> None:
         with pytest.raises(SaveNormalizationError, match='int64'):
             write_layers_to_ome_zarr(
                 str(tmp_path / 'a.ome.zarr'),
@@ -1178,7 +1364,9 @@ class TestStacking:
 
 
 class TestLabelNames:
-    def test_names_a_folder_cannot_have(self, tmp_path, stack, mask):
+    def test_names_a_folder_cannot_have(
+        self, tmp_path: Path, stack: np.ndarray, mask: np.ndarray
+    ) -> None:
         path = tmp_path / 'a.ome.zarr'
         write_layers_to_ome_zarr(
             str(path), [_image(stack, 'a'), _labels(mask, 'cells: 1/2?')]
@@ -1188,7 +1376,9 @@ class TestLabelNames:
         ]
         assert _kinds(path) == ['image', 'labels']
 
-    def test_names_that_differ_only_by_case(self, tmp_path, stack, mask):
+    def test_names_that_differ_only_by_case(
+        self, tmp_path: Path, stack: np.ndarray, mask: np.ndarray
+    ) -> None:
         path = tmp_path / 'a.ome.zarr'
         write_layers_to_ome_zarr(
             str(path),
@@ -1202,26 +1392,31 @@ class TestLabelNames:
         assert [_level0(data).max() for data, _, _ in labels] == [2, 6]
 
     def test_saving_reopened_layers_keeps_the_short_names(
-        self, tmp_path, stack, mask
-    ):
+        self, tmp_path: Path, stack: np.ndarray, mask: np.ndarray
+    ) -> None:
         first, second = tmp_path / 'a.ome.zarr', tmp_path / 'b.ome.zarr'
         write_layers_to_ome_zarr(
             str(first), [_image(stack, 'DAPI'), _labels(mask, 'nuclei')]
         )
         write_layers_to_ome_zarr(
-            str(second), nImage(first).get_layer_data_tuples()
+            str(second),
+            nImage(first).get_layer_data_tuples(),
         )
         assert list(nImage(second).channel_names) == ['DAPI']
-        root = zarr.open_group(str(second), mode='r')
+        root: Any = zarr.open_group(str(second), mode='r')
         assert root['labels'].attrs['ome']['labels'] == ['nuclei']
 
 
 class TestDisplay:
-    def _back(self, path, *layers):
+    def _back(
+        self, path: Path, *layers: FullLayerDataTuple
+    ) -> list[dict[str, Any]]:
         write_layers_to_ome_zarr(str(path), list(layers))
         return [kw for _, kw, _ in nImage(path).get_layer_data_tuples()]
 
-    def test_float_contrast_limits(self, tmp_path, stack):
+    def test_float_contrast_limits(
+        self, tmp_path: Path, stack: np.ndarray
+    ) -> None:
         data = stack.astype('float32')
         (kw,) = self._back(
             tmp_path / 'a.ome.zarr',
@@ -1230,14 +1425,16 @@ class TestDisplay:
         assert kw['contrast_limits'] == (10.0, 500.0)
 
     def test_float_with_no_contrast_limits_leaves_them_to_napari(
-        self, tmp_path, stack
-    ):
+        self, tmp_path: Path, stack: np.ndarray
+    ) -> None:
         (kw,) = self._back(
             tmp_path / 'a.ome.zarr', _image(stack.astype('float32'), 'a')
         )
         assert 'contrast_limits' not in kw
 
-    def test_two_channels_of_one_colour(self, tmp_path, stack):
+    def test_two_channels_of_one_colour(
+        self, tmp_path: Path, stack: np.ndarray
+    ) -> None:
         kws = self._back(
             tmp_path / 'a.ome.zarr',
             _image(stack, 'a', colormap='red'),
@@ -1245,20 +1442,32 @@ class TestDisplay:
         )
         assert [kw['colormap'] for kw in kws] == ['#ff0000', '#ff0000']
 
-    def test_an_inverted_colormap_is_not_all_black(self, tmp_path, stack):
+    def test_an_inverted_colormap_is_not_all_black(
+        self, tmp_path: Path, stack: np.ndarray
+    ) -> None:
         (kw,) = self._back(
             tmp_path / 'a.ome.zarr', _image(stack, 'a', colormap='gray_r')
         )
         assert kw['colormap'] == 'gray'
 
-    def test_a_moved_layer_warns(self, tmp_path, stack, caplog):
+    def test_a_moved_layer_warns(
+        self,
+        tmp_path: Path,
+        stack: np.ndarray,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
         write_layers_to_ome_zarr(
             str(tmp_path / 'a.ome.zarr'),
             [_image(stack, 'a', translate=(0, 5, 5))],
         )
         assert 'translate' in caplog.text
 
-    def test_a_plain_napari_layer_does_not_warn(self, tmp_path, stack, caplog):
+    def test_a_plain_napari_layer_does_not_warn(
+        self,
+        tmp_path: Path,
+        stack: np.ndarray,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
         layers_mod = pytest.importorskip('napari.layers')
         layer = layers_mod.Image(stack, name='a', scale=(2, 1, 1))
         write_layers_to_ome_zarr(
@@ -1268,7 +1477,7 @@ class TestDisplay:
 
 
 class TestNapariReopened:
-    def test_multiscale_layer(self, tmp_path, stack):
+    def test_multiscale_layer(self, tmp_path: Path, stack: np.ndarray) -> None:
         """napari wraps multiscale data in its own sequence type."""
         layers_mod = pytest.importorskip('napari.layers')
         path = tmp_path / 'a.ome.zarr'
@@ -1281,8 +1490,8 @@ class TestNapariReopened:
         np.testing.assert_array_equal(np.asarray(data[0]), stack)
 
     def test_a_layer_never_shown_has_no_contrast_to_save(
-        self, tmp_path, stack
-    ):
+        self, tmp_path: Path, stack: np.ndarray
+    ) -> None:
         layers_mod = pytest.importorskip('napari.layers')
         path = tmp_path / 'a.ome.zarr'
         layer = layers_mod.Image(
@@ -1295,7 +1504,9 @@ class TestNapariReopened:
         kwargs = nImage(path).get_layer_data_tuples()[0][1]
         assert kwargs.get('contrast_limits') is None
 
-    def test_reopened_labels_can_be_painted(self, tmp_path, stack, mask):
+    def test_reopened_labels_can_be_painted(
+        self, tmp_path: Path, stack: np.ndarray, mask: np.ndarray
+    ) -> None:
         layers_mod = pytest.importorskip('napari.layers')
         path = tmp_path / 'a.ome.zarr'
         write_layers_to_ome_zarr(
@@ -1308,7 +1519,7 @@ class TestNapariReopened:
         assert labels.data[1, 0, 0] == 7
 
 
-def test_levels_are_kept_and_labels_line_up(tmp_path):
+def test_levels_are_kept_and_labels_line_up(tmp_path: Path) -> None:
     """A layer's own levels are saved; labels are sampled at pixel centers.
 
     With an odd size and several chunks, blocks that are scaled one by one
@@ -1327,7 +1538,7 @@ def test_levels_are_kept_and_labels_line_up(tmp_path):
         ],
     )
 
-    root = zarr.open_group(str(path), mode='r')
+    root: Any = zarr.open_group(str(path), mode='r')
     for i, (_, cols) in enumerate(shapes):
         assert (root[str(i)][0] == i + 1).all()
         saved = root[f'labels/x/{i}'][:]
@@ -1339,8 +1550,8 @@ class TestSmallerLevels:
     """A large image with one level is saved with smaller ones."""
 
     @staticmethod
-    def _shapes(path):
-        root = zarr.open_group(str(path), mode='r')
+    def _shapes(path: Path) -> list[tuple[int, ...]]:
+        root: Any = zarr.open_group(str(path), mode='r')
         return [root[key].shape for key in sorted(root.array_keys())]
 
     @pytest.mark.parametrize(
@@ -1356,7 +1567,12 @@ class TestSmallerLevels:
             ),
         ],
     )
-    def test_only_y_and_x_of_large_images(self, tmp_path, shape, expected):
+    def test_only_y_and_x_of_large_images(
+        self,
+        tmp_path: Path,
+        shape: tuple[int, ...],
+        expected: list[tuple[int, ...]],
+    ) -> None:
         path = tmp_path / 'a.ome.zarr'
         data = np.zeros(shape, dtype='uint8')
         write_layers_to_ome_zarr(str(path), [(data, {'name': 'a'}, 'image')])
@@ -1366,7 +1582,7 @@ class TestSmallerLevels:
         assert saved == expected
 
     @pytest.mark.parametrize('dtype', ['uint8', 'uint16', 'int32', 'float32'])
-    def test_pixels_are_averaged(self, tmp_path, dtype):
+    def test_pixels_are_averaged(self, tmp_path: Path, dtype: str) -> None:
         """Also with an odd size and chunks that don't line up."""
         data = np.random.default_rng(0).integers(0, 255, (2051, 65))
         data = data.astype(dtype)
@@ -1377,11 +1593,12 @@ class TestSmallerLevels:
         blocks = data[:2050, :64].reshape(1025, 2, 32, 2).mean(axis=(1, 3))
         if dtype != 'float32':
             blocks = np.rint(blocks)
-        saved = zarr.open_group(str(path), mode='r')['1'][0]
+        root: Any = zarr.open_group(str(path), mode='r')
+        saved = root['1'][0]
         assert saved.dtype == dtype
         np.testing.assert_array_equal(saved, blocks.astype(dtype))
 
-    def test_levels_say_where_their_pixels_are(self, tmp_path):
+    def test_levels_say_where_their_pixels_are(self, tmp_path: Path) -> None:
         """Averaging moves the centers, so without it a spot moves too."""
         image = np.zeros((4096, 64), dtype='float32')
         image[2000:2008] = 1  # centered on 2003.5
@@ -1397,7 +1614,7 @@ class TestSmallerLevels:
         )
 
         yaozarrs.validate_zarr_store(str(path))
-        root = zarr.open_group(str(path), mode='r')
+        root: Any = zarr.open_group(str(path), mode='r')
         for group in (root, root['labels/x']):
             (multiscale,) = group.attrs['ome']['multiscales']
             assert len(multiscale['datasets']) == 3
@@ -1414,7 +1631,9 @@ class TestSmallerLevels:
         for _, kwargs, _ in nImage(path).get_layer_data_tuples():
             assert kwargs['scale'] == (0.5, 0.5)
 
-    def test_labels_get_no_new_values_and_stay_paintable(self, tmp_path):
+    def test_labels_get_no_new_values_and_stay_paintable(
+        self, tmp_path: Path
+    ) -> None:
         image = np.zeros((2100, 60), dtype='uint16')
         labels = np.zeros((2100, 60), dtype='int32')
         labels[:, 30:] = 70000
@@ -1427,7 +1646,7 @@ class TestSmallerLevels:
             ],
         )
 
-        group = zarr.open_group(str(path), mode='r')['labels/x']
+        group: Any = zarr.open_group(str(path), mode='r')['labels/x']
         assert sorted(group.array_keys()) == ['0', '1', '2']
         for key in ('1', '2'):
             assert set(np.unique(group[key][:])) == {0, 70000}
@@ -1436,7 +1655,7 @@ class TestSmallerLevels:
         assert isinstance(reopened[0], np.ndarray)
         np.testing.assert_array_equal(reopened[0], labels)
 
-    def test_labels_alone_keep_one_level(self, tmp_path):
+    def test_labels_alone_keep_one_level(self, tmp_path: Path) -> None:
         """With more, napari couldn't paint on them."""
         path = tmp_path / 'a.ome.zarr'
         labels = np.ones((2100, 60), dtype='int32')

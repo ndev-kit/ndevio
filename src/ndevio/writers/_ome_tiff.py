@@ -22,11 +22,12 @@ from collections.abc import Sequence
 from dataclasses import replace
 from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
 
 import numpy as np
 
 from ._layers import (
+    FullLayerDataTuple,
     LayerSaveSpec,
     SaveNormalizationError,
     check_same_grid,
@@ -39,6 +40,8 @@ from ._ome_zarr import NDEVIO_ATTR, NDEVIO_ATTR_VERSION, _staging
 if TYPE_CHECKING:
     from ome_types import OME
 
+    from ..utils._layer_types import SavedLayerType
+
 # What an OME-TIFF can hold.  Not complex numbers, which napari can't show.
 _OME_DTYPES = tuple(
     np.dtype(t) for t in ('u1', 'i1', 'u2', 'i2', 'i4', 'u4', 'f4', 'f8')
@@ -47,9 +50,12 @@ _OME_DTYPES = tuple(
 _WIDER_DTYPES = tuple(np.dtype(t) for t in ('u2', 'i4', 'u4', 'f4', 'f8'))
 
 
+_Unit = TypeVar('_Unit', bound=Enum)
+
+
 def write_layers_to_ome_tiff(
-    path: str,
-    layer_data: list[tuple[Any, dict[str, Any], str]],
+    path: str | Path,
+    layer_data: Sequence[FullLayerDataTuple],
     *,
     overwrite: bool = False,
 ) -> list[str]:
@@ -67,7 +73,7 @@ def write_layers_to_ome_tiff(
 
     Parameters
     ----------
-    path : str
+    path : str or Path
         The file to write, on a local disk, e.g. ``cells.ome.tiff``.
     layer_data : list of (data, attributes, layer_type)
         napari's FullLayerData tuples, as napari hands them to a writer or
@@ -102,22 +108,29 @@ def write_layers_to_ome_tiff(
 
 
 def napari_write_ome_tiff(
-    path: str, layer_data: list[tuple[Any, dict[str, Any], str]]
+    path: str, layer_data: Sequence[FullLayerDataTuple]
 ) -> list[str]:
     """Save from napari, which replaces a file that is already there."""
     return write_layers_to_ome_tiff(path, layer_data, overwrite=True)
 
 
 def write_ome_tiff(
-    path: Path, data: Any, ome: OME, layer_types: Sequence[str] | None = None
+    path: Path,
+    data: Any,
+    ome: OME,
+    layer_types: Sequence[SavedLayerType] | None = None,
 ) -> None:
     """Write *data* with its metadata, and the layer type of each channel.
 
     The file appears at *path* when it is complete, so an error leaves the old
     one, and data that is still read from there arrives.
     """
-    from bioio.writers import OmeTiffWriter
-    from ome_types.model import AnnotationRef, CommentAnnotation
+    from bioio_ome_tiff.writers import OmeTiffWriter
+    from ome_types.model import (
+        AnnotationRef,
+        CommentAnnotation,
+        StructuredAnnotations,
+    )
 
     if layer_types is not None:
         note = CommentAnnotation(
@@ -130,6 +143,8 @@ def write_ome_tiff(
                 }
             ),
         )
+        if ome.structured_annotations is None:
+            ome.structured_annotations = StructuredAnnotations()
         ome.structured_annotations.append(note)
         ome.images[0].annotation_refs.append(AnnotationRef(id=note.id))
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -139,7 +154,7 @@ def write_ome_tiff(
 
 
 def _write_layers(
-    path: Path, layer_data: list[tuple[Any, dict[str, Any], str]]
+    path: Path, layer_data: Sequence[FullLayerDataTuple]
 ) -> None:
     if any((attrs or {}).get('rgb') for _, attrs, _ in layer_data):
         if len(layer_data) > 1:
@@ -158,7 +173,7 @@ def _write_layers(
 
 
 def _rgb_channel(
-    layer: tuple[Any, dict[str, Any], str],
+    layer: FullLayerDataTuple,
 ) -> tuple[np.ndarray, list[LayerSaveSpec]]:
     """An RGB(A) layer as one channel with samples, and its spec."""
     data, attrs, kind = layer
@@ -248,7 +263,7 @@ def _build_ome(
     specs: list[LayerSaveSpec],
     image_name: str,
 ) -> OME:
-    from bioio.writers import OmeTiffWriter
+    from bioio_ome_tiff.writers import OmeTiffWriter
     from ome_types.model import UnitsLength, UnitsTime
 
     is_rgb = dim_order.endswith('S')
@@ -281,7 +296,7 @@ def _build_ome(
     return ome
 
 
-def _ome_unit(units: type[Enum], unit: str) -> Enum:
+def _ome_unit(units: type[_Unit], unit: str) -> _Unit:
     """The OME unit for ``'micrometer'``, as napari says it, or ``'µm'``."""
     for known in units:
         if unit in (known.name.lower(), known.value):
@@ -293,7 +308,7 @@ def _ome_unit(units: type[Enum], unit: str) -> Enum:
 
 
 def _refuse_if_read_from(
-    path: Path, layer_data: list[tuple[Any, dict[str, Any], str]]
+    path: Path, layer_data: Sequence[FullLayerDataTuple]
 ) -> None:
     """Refuse to replace a file that a layer opens each time it draws.
 

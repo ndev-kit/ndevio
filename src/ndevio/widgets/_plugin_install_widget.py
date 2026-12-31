@@ -11,17 +11,23 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from magicgui.widgets import ComboBox, Container, Label, PushButton
+from magicgui.widgets import ComboBox, Container, Label, PushButton, Widget
 
 from ..bioio_plugins._utils import BIOIO_PLUGINS
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from napari_plugin_manager.base_qt_package_installer import (
+        ProcessFinishedData,
+    )
+
     from ..bioio_plugins._manager import ReaderPluginManager
 
 logger = logging.getLogger(__name__)
 
 
-class PluginInstallerWidget(Container):
+class PluginInstallerWidget(Container[Widget]):
     """Widget to install missing bioio reader plugins.
 
     Can be used standalone or triggered by file read errors.
@@ -53,7 +59,7 @@ class PluginInstallerWidget(Container):
     def __init__(
         self,
         plugin_manager: ReaderPluginManager | None = None,
-    ):
+    ) -> None:
         """Initialize the PluginInstallerWidget.
 
         Parameters
@@ -71,12 +77,14 @@ class PluginInstallerWidget(Container):
         self.manager = plugin_manager or ReaderPluginManager()
 
         # Store connection for cleanup
-        self._queue_connection = None
+        self._queue_connection: (
+            Callable[[ProcessFinishedData], None] | None
+        ) = None
 
         self._init_widgets()
         self._connect_events()
 
-    def _init_widgets(self):
+    def _init_widgets(self) -> None:
         """Initialize all widget components."""
         # Title - conditional based on mode
         if self.manager.path is not None:
@@ -119,11 +127,11 @@ class PluginInstallerWidget(Container):
         self._status_label = Label(value='')
         self.append(self._status_label)
 
-    def _connect_events(self):
+    def _connect_events(self) -> None:
         """Connect widget events to handlers."""
         self._install_button.clicked.connect(self._on_install_clicked)
 
-    def _on_install_clicked(self):
+    def _on_install_clicked(self) -> None:
         """Handle install button click."""
         self._status_label.value = 'Installing...'
 
@@ -146,7 +154,7 @@ class PluginInstallerWidget(Container):
         queue = get_installer_queue()
 
         # Connect to the queue's signals to monitor progress
-        def on_process_finished(event):
+        def on_process_finished(event: ProcessFinishedData) -> None:
             """Handle installation completion."""
             exit_code = event.get('exit_code', 1)
             pkgs = event.get('pkgs', [])

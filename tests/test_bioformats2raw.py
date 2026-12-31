@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pytest
@@ -12,6 +14,10 @@ from bioio_base.exceptions import UnsupportedFileFormatError
 from ndevio import nImage
 from ndevio._napari_reader import napari_get_reader
 from ndevio.bioio_plugins import _bioformats2raw
+
+if TYPE_CHECKING:
+    from fsspec import AbstractFileSystem
+    from napari import Viewer
 
 COLORS = ['FF0000', '00FF00', '0000FF']
 IDR_URL = (
@@ -26,13 +32,13 @@ def _pixels(i: int) -> np.ndarray:
     return np.arange(np.prod(shape), dtype='uint16').reshape(shape) + 1000 * i
 
 
-def _set_attrs(group: zarr.Group, version: str, attrs: dict) -> None:
+def _set_attrs(group: zarr.Group, version: str, attrs: dict[str, Any]) -> None:
     group.attrs.update({'ome': attrs} if version == '0.5' else attrs)
 
 
 def _write_image(root: zarr.Group, i: int, version: str, omero: bool) -> None:
     group = root.create_group(str(i))
-    datasets = []
+    datasets: list[dict[str, Any]] = []
     for level in range(2):
         data = _pixels(i)[..., :: 2**level, :: 2**level]
         group.create_array(str(level), data=data)
@@ -42,7 +48,7 @@ def _write_image(root: zarr.Group, i: int, version: str, omero: bool) -> None:
             datasets[-1]['coordinateTransformations'] = [
                 {'type': 'scale', 'scale': scale}
             ]
-    multiscale = {'version': version, 'datasets': datasets}
+    multiscale: dict[str, Any] = {'version': version, 'datasets': datasets}
     if version == '0.3':  # axes are plain strings
         multiscale['axes'] = list('tczyx')
     elif version >= '0.4':
@@ -51,7 +57,7 @@ def _write_image(root: zarr.Group, i: int, version: str, omero: bool) -> None:
             {'name': name, 'type': kind}
             for name, kind in zip('tczyx', types, strict=True)
         ]
-    attrs = {'multiscales': [multiscale]}
+    attrs: dict[str, Any] = {'multiscales': [multiscale]}
     if omero:
         attrs['omero'] = {'channels': [{'label': 'a', 'color': COLORS[i]}]}
     _set_attrs(group, version, attrs)
@@ -75,7 +81,7 @@ def _ome_xml(names: list[str]) -> str:
 
 
 @pytest.fixture
-def make_store(tmp_path: Path):
+def make_store(tmp_path: Path) -> Callable[..., str]:
     """Write a store with *images* images and the metadata asked for."""
 
     def _make(
@@ -84,7 +90,7 @@ def make_store(tmp_path: Path):
         series: list[str] | None = None,
         ome_xml: str | None = None,
         omero: bool = True,
-        **attrs,
+        **attrs: Any,
     ) -> str:
         path = tmp_path / 'cells.zarr'
         root = zarr.open_group(
@@ -114,7 +120,9 @@ def _assert_shows(img: nImage, i: int, color: str | None = None) -> None:
 
 
 @pytest.mark.parametrize('version', ['0.2', '0.3', '0.4', '0.5'])
-def test_switching_scenes(make_store, version: str):
+def test_switching_scenes(
+    make_store: Callable[..., str], version: str
+) -> None:
     img = nImage(make_store(version=version))
 
     assert img.scenes == ('0', '1', '2')
@@ -124,12 +132,14 @@ def test_switching_scenes(make_store, version: str):
         assert img.layer_scale == ((0.5, 0.5) if version >= '0.4' else (1, 1))
 
 
-def test_only_the_shown_image_is_opened(make_store, monkeypatch):
+def test_only_the_shown_image_is_opened(
+    make_store: Callable[..., str], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A store can hold hundreds of images, on a slow server."""
     opened = []
 
     class Spy(_bioformats2raw.OmeZarrReader):
-        def __init__(self, image, **kwargs):
+        def __init__(self, image: str, **kwargs: Any) -> None:
             opened.append(image[-1])
             super().__init__(image, **kwargs)
 
@@ -144,7 +154,9 @@ def test_only_the_shown_image_is_opened(make_store, monkeypatch):
 
 
 @pytest.mark.parametrize('version', ['0.4', '0.5'])
-def test_series_gives_the_order(make_store, version: str):
+def test_series_gives_the_order(
+    make_store: Callable[..., str], version: str
+) -> None:
     """The names in the OME metadata are in the order of ``series``."""
     path = make_store(
         version=version,
@@ -171,7 +183,9 @@ def test_series_gives_the_order(make_store, version: str):
         ('<OME', ('0', '1', '2')),
     ],
 )
-def test_scene_ids_are_distinct(make_store, ome_xml: str, scenes: tuple):
+def test_scene_ids_are_distinct(
+    make_store: Callable[..., str], ome_xml: str, scenes: tuple[str, ...]
+) -> None:
     img = nImage(make_store(ome_xml=ome_xml))
 
     assert img.scenes == scenes
@@ -181,7 +195,7 @@ def test_scene_ids_are_distinct(make_store, ome_xml: str, scenes: tuple):
         _assert_shows(img, i)
 
 
-def test_colors_of_the_original_file(make_store):
+def test_colors_of_the_original_file(make_store: Callable[..., str]) -> None:
     """They are used if the images don't state their own."""
     path = make_store(ome_xml=_ome_xml(['a', 'b', 'c']), omero=False)
     img = nImage(path)
@@ -191,7 +205,7 @@ def test_colors_of_the_original_file(make_store):
         _assert_shows(img, i, COLORS[i])
 
 
-def test_invalid_ome_metadata(make_store):
+def test_invalid_ome_metadata(make_store: Callable[..., str]) -> None:
     """The names are still readable, and the images open without the rest."""
     path = make_store(
         ome_xml=_ome_xml(['a', 'b', 'c']).replace('XYZCT', 'nonsense')
@@ -203,7 +217,9 @@ def test_invalid_ome_metadata(make_store):
     assert 'ome_metadata' not in img.layer_metadata
 
 
-def test_broken_image_leaves_the_scene_as_it_was(make_store):
+def test_broken_image_leaves_the_scene_as_it_was(
+    make_store: Callable[..., str],
+) -> None:
     img = nImage(make_store(images=2, series=['0', 'missing', '1']))
 
     for _ in range(2):  # it isn't taken for the current scene afterwards
@@ -216,7 +232,9 @@ def test_broken_image_leaves_the_scene_as_it_was(make_store):
     _assert_shows(img, 1)
 
 
-def test_over_http(make_store, serve_directory):
+def test_over_http(
+    make_store: Callable[..., str], serve_directory: Callable[[Path], str]
+) -> None:
     path = Path(make_store(ome_xml=_ome_xml(['a', 'b', 'c'])))
     url = f'{serve_directory(path.parent)}/{path.name}'
 
@@ -229,7 +247,7 @@ def test_over_http(make_store, serve_directory):
     _assert_shows(nImage(f'{url}/2'), 2)
 
 
-def test_one_image_by_its_path(make_store):
+def test_one_image_by_its_path(make_store: Callable[..., str]) -> None:
     """No ``reader=`` needed, though the path has no extension."""
     path = make_store()
 
@@ -238,11 +256,15 @@ def test_one_image_by_its_path(make_store):
         nImage(f'{path}/9')
 
 
-def test_public_bucket_without_credentials(make_store, monkeypatch):
+def test_public_bucket_without_credentials(
+    make_store: Callable[..., str], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """S3 refuses the first request, as bioio's own readers know."""
     local = _bioformats2raw._open_root(make_store(), {})
 
-    def _open_root(image, fs_kwargs):
+    def _open_root(
+        image: str, fs_kwargs: dict[str, Any]
+    ) -> tuple[AbstractFileSystem, str, zarr.Group]:
         if not fs_kwargs.get('anon'):
             raise PermissionError('Unable to locate credentials')
         return local
@@ -261,8 +283,12 @@ def test_public_bucket_without_credentials(make_store, monkeypatch):
     ],
 )
 def test_nothing_to_open(
-    make_store, make_napari_viewer, version: str, attrs: dict, message: str
-):
+    make_store: Callable[..., str],
+    make_napari_viewer: Callable[..., Viewer],
+    version: str,
+    attrs: dict[str, Any],
+    message: str,
+) -> None:
     """No reader would help, so napari doesn't offer to install one."""
     path = make_store(images=0, version=version, **attrs)
     with pytest.raises(ValueError, match=message):
@@ -274,7 +300,7 @@ def test_nothing_to_open(
     assert not viewer.window._dock_widgets
 
 
-def test_plate_without_the_layout_key(tmp_path: Path):
+def test_plate_without_the_layout_key(tmp_path: Path) -> None:
     """bioio opens these, and then fails on the first use."""
     path = tmp_path / 'plate.zarr'
     root = zarr.open_group(path, mode='w', zarr_format=3)
@@ -286,21 +312,23 @@ def test_plate_without_the_layout_key(tmp_path: Path):
     _assert_shows(nImage(path / 'A' / '1' / '0'), 0)  # as the error suggests
 
 
-def test_view_all_scenes(make_store):
+def test_view_all_scenes(make_store: Callable[..., str]) -> None:
     path = make_store()
-    layers = napari_get_reader(path, open_all_scenes=True)(path)
+    layers: list[Any] = napari_get_reader(path, open_all_scenes=True)(path)
 
     assert len(layers) == 3
     for i, (data, _, _) in enumerate(layers):
         np.testing.assert_array_equal(data[0], _pixels(i)[0, 0, 0])
 
 
-def test_napari_shows_the_scene_widget(make_store, make_napari_viewer):
+def test_napari_shows_the_scene_widget(
+    make_store: Callable[..., str], make_napari_viewer: Callable[..., Viewer]
+) -> None:
     viewer = make_napari_viewer()
     viewer.open(make_store(), plugin='ndevio')
 
     assert not viewer.layers
-    widget = viewer.window._dock_widgets['cells :: Scenes'].widget()
+    widget: Any = viewer.window._dock_widgets['cells :: Scenes'].widget()
     select = widget._magic_widget._scene_list_widget
     assert select.choices[1:] == ('0 :: 0', '1 :: 1', '2 :: 2')
     select.value = ['1 :: 1']
@@ -309,7 +337,9 @@ def test_napari_shows_the_scene_widget(make_store, make_napari_viewer):
     )
 
 
-def test_napari_opens_a_single_image_directly(make_store, make_napari_viewer):
+def test_napari_opens_a_single_image_directly(
+    make_store: Callable[..., str], make_napari_viewer: Callable[..., Viewer]
+) -> None:
     viewer = make_napari_viewer()
     viewer.open(make_store(images=1), plugin='ndevio')
 
@@ -320,7 +350,7 @@ def test_napari_opens_a_single_image_directly(make_store, make_napari_viewer):
 
 
 @pytest.mark.network
-def test_idr_store():
+def test_idr_store() -> None:
     img = nImage(IDR_URL)
 
     assert len(img.scenes) == 1

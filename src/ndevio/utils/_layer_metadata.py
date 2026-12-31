@@ -2,9 +2,8 @@
 
 This module owns the OME-Zarr spec-version quirks and fallback behaviour that
 previously lived scattered across ``nImage``'s ``layer_*`` properties.  Its
-interface is deliberately small: given a ``BioImage`` (or any object exposing
-the same ``scale``, ``dimension_properties``, ``metadata`` and ``ome_metadata``
-accessors) plus the squeezed dimension names, it returns a fully-resolved
+interface is deliberately small: given a ``BioImage`` (or any other
+:class:`HasMetadata`) plus the squeezed dimension names, it returns a fully-resolved
 :class:`LayerMetadata`.
 
 Tests pass a lightweight stand-in for ``BioImage`` — no real files or BioImage
@@ -15,12 +14,10 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
-    from bioio import BioImage
+    from collections.abc import Hashable, Iterable
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +40,21 @@ _UNITS_NOT_FOR_NAPARI = frozenset(
 )
 
 
+class HasMetadata(Protocol):
+    """What is read from a ``BioImage``."""
+
+    @property
+    def scale(self) -> Any: ...
+    @property
+    def dimension_properties(self) -> Any: ...
+    @property
+    def metadata(self) -> Any: ...
+    @property
+    def ome_metadata(self) -> Any: ...
+    @property
+    def current_scene_index(self) -> int: ...
+
+
 @dataclass(frozen=True)
 class LayerMetadata:
     """Resolved physical metadata for a napari layer.
@@ -55,11 +67,11 @@ class LayerMetadata:
     axis_labels: tuple[str, ...]
     scale: tuple[float, ...]
     units: tuple[str | None, ...]
-    metadata: dict
+    metadata: dict[str, Any]
 
 
 def build_layer_metadata(
-    image: BioImage, dims: Sequence[str], *, rgb: bool = False
+    image: HasMetadata, dims: Iterable[Hashable], *, rgb: bool = False
 ) -> LayerMetadata:
     """Resolve napari layer metadata from a BioImage.
 
@@ -67,7 +79,7 @@ def build_layer_metadata(
     ----------
     image : BioImage
         The image to read physical metadata from (e.g. an ``nImage``).
-    dims : Sequence[str]
+    dims : iterable of str
         The squeezed dimension names of the layer data (e.g. from the
         reference xarray).
     rgb : bool
@@ -107,7 +119,7 @@ def build_layer_metadata(
     )
 
 
-def _ome_sizes(image: BioImage) -> dict[str, tuple[float, str]]:
+def _ome_sizes(image: HasMetadata) -> dict[str, tuple[float, str]]:
     """The size and unit of each axis that an OME-TIFF states.
 
     bioio-ome-tiff gives sizes without their units, and no time step.  Its
@@ -131,7 +143,7 @@ def _ome_sizes(image: BioImage) -> dict[str, tuple[float, str]]:
 
 
 def _resolve_scale(
-    image: BioImage, axis_labels: tuple[str, ...]
+    image: HasMetadata, axis_labels: tuple[str, ...]
 ) -> tuple[float, ...]:
     """Read per-axis scale from *image*, defaulting each axis to 1.0."""
     try:
@@ -142,7 +154,7 @@ def _resolve_scale(
 
 
 def _resolve_units(
-    image: BioImage, axis_labels: tuple[str, ...]
+    image: HasMetadata, axis_labels: tuple[str, ...]
 ) -> tuple[str | None, ...]:
     """Read per-axis units from *image*, defaulting each axis to None."""
     try:
@@ -157,9 +169,9 @@ def _resolve_units(
     return tuple(_get_unit(dim) for dim in axis_labels)
 
 
-def _resolve_metadata(image: BioImage) -> dict:
+def _resolve_metadata(image: HasMetadata) -> dict[str, Any]:
     """Build the layer metadata dict, tolerating unparseable OME metadata."""
-    meta: dict = {
+    meta: dict[str, Any] = {
         'bioimage': image,
         'raw_image_metadata': image.metadata,
     }

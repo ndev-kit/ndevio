@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+import math
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 import numpy as np
 from bioio import BioImage
@@ -14,7 +15,7 @@ from .bioio_plugins._manager import raise_unsupported_with_suggestions
 from .utils._channel_display import display_from_ome, display_from_omero
 from .utils._colormap_utils import RGB
 from .utils._layer_metadata import LayerMetadata, build_layer_metadata
-from .utils._layer_types import recorded_layer_types
+from .utils._layer_types import SavedLayerType, recorded_layer_types
 from .utils._layer_utils import build_layer_tuple
 from .utils._zarr_labels import (
     LABELS_SKIPPED,
@@ -24,16 +25,28 @@ from .utils._zarr_labels import (
 )
 
 if TYPE_CHECKING:
+    import dask.array as da
     import xarray as xr
+    import zarr
     from bioio_base.reader import Reader
-    from bioio_base.types import ImageLike
-    from napari.types import LayerDataTuple
+    from bioio_base.types import ArrayLike, ImageLike
+    from npe2.types import LayerName
+
+    from .utils._channel_display import ChannelDisplay
+    from .utils._layer_types import FullLayerDataTuple
 
 logger = logging.getLogger(__name__)
 
 SAMPLES_DIM = 'S'
 # Sample counts napari can draw as one RGB(A) layer.
 RGB_SIZES = (3, 4)
+
+
+@runtime_checkable
+class _TakesChunkDims(Protocol):
+    """A bioio reader that lets the caller say what one dask task loads."""
+
+    chunk_dims: list[str]
 
 
 class nImage(BioImage):
@@ -85,7 +98,7 @@ class nImage(BioImage):
     path: str | None
     _is_remote: bool
     _reference_xarray: xr.DataArray | None
-    _layer_data: list | None
+    _layer_data: list[ArrayLike] | None
     _layer_metadata: LayerMetadata | None
     _use_dask_cache: bool | None
 
@@ -93,7 +106,7 @@ class nImage(BioImage):
         self,
         image: ImageLike,
         reader: type[Reader] | Sequence[type[Reader]] | None = None,
-        **kwargs,
+        **kwargs: Any,
     ) -> None:
         """Initialize an nImage with an image, and optionally a reader."""
         from bioio_base.exceptions import UnsupportedFileFormatError
@@ -128,8 +141,11 @@ class nImage(BioImage):
         # __init__, because bioio has only now picked the reader, and not every
         # reader takes chunk_dims (OME-Zarr uses the chunks in the file).
         # Setting it now is in time: readers use it when they load data.
-        if 'chunk_dims' not in kwargs and hasattr(self.reader, 'chunk_dims'):
-            self.reader.chunk_dims = ['Y', 'X']
+        used_reader = self.reader
+        if 'chunk_dims' not in kwargs and isinstance(
+            used_reader, _TakesChunkDims
+        ):
+            used_reader.chunk_dims = ['Y', 'X']
 
         # Instance state
         self._reference_xarray = None
@@ -143,12 +159,15 @@ class nImage(BioImage):
 
         # Any compatibility warnings for old formats should be emitted at this point
         # Cheaply check without imports by looking at the reader's module name
-        if self.reader.__module__.startswith('bioio_ome_zarr'):
+        if used_reader.__module__.startswith('bioio_ome_zarr'):
+            from bioio_ome_zarr import Reader as OmeZarrReader
+
             from .bioio_plugins._compatibility import (
                 apply_ome_zarr_compat_patches,
             )
 
-            apply_ome_zarr_compat_patches(self.reader)
+            if isinstance(used_reader, OmeZarrReader):
+                apply_ome_zarr_compat_patches(used_reader)
 
     def _initialize_source_state(self, image: ImageLike) -> None:
         """Populate local path/remote state from the original image input."""
@@ -205,7 +224,7 @@ class nImage(BioImage):
         from ._settings import get_ndevio_settings
 
         max_bytes = float(get_ndevio_settings().reader.max_in_mem_gb) * 1e9
-        available = int(virtual_memory().available)
+        available = virtual_memory().available
         # xr.DataArray.nbytes = shape × dtype.itemsize — no IO, dask-safe
         uncompressed = (
             self.xarray_dask_data.nbytes if nbytes is None else nbytes
@@ -265,7 +284,7 @@ class nImage(BioImage):
         return self._reference_xarray
 
     @property
-    def layer_data(self) -> list:
+    def layer_data(self) -> list[ArrayLike]:
         """Image data arrays shaped for napari, one per resolution level.
 
         Returns a list of arrays ordered from highest to lowest resolution.
@@ -286,7 +305,7 @@ class nImage(BioImage):
             self._layer_data = self._build_layer_data()
         return self._layer_data
 
-    def _build_layer_data(self) -> list:
+    def _build_layer_data(self) -> list[ArrayLike]:
         """Build the list of arrays for all resolution levels."""
         current_res = self.current_resolution_level
         levels = self.resolution_levels
@@ -299,7 +318,7 @@ class nImage(BioImage):
         ref = self.reference_xarray
         keep_dims = set(ref.dims)
 
-        arrays: list = []
+        arrays: list[ArrayLike] = []
         try:
             for level in levels:
                 self.set_resolution_level(level)
@@ -495,7 +514,7 @@ class nImage(BioImage):
         return self._resolved_metadata.units
 
     @property
-    def layer_metadata(self) -> dict:
+    def layer_metadata(self) -> dict[str, Any]:
         """Base metadata dict for napari layers.
 
         Contains bioimage reference, raw metadata, and OME metadata if available.
@@ -509,7 +528,7 @@ class nImage(BioImage):
         return self._resolved_metadata.metadata
 
     @property
-    def _channel_display(self) -> tuple[dict, ...]:
+    def _channel_display(self) -> tuple[ChannelDisplay, ...]:
         """Per channel, the colour, contrast and visibility the file states."""
         metadata = self._resolved_metadata.metadata
         # Only OME-Zarr readers give a zarr group's metadata, with attributes.
@@ -521,7 +540,12 @@ class nImage(BioImage):
         )
 
     @property
-    def _zarr_attrs(self) -> dict:
+    def _zarr_group(self) -> zarr.Group | None:
+        """The group of an OME-Zarr image, None for other formats."""
+        return getattr(self.reader, '_zarr', None)  # only bioio-ome-zarr
+
+    @property
+    def _zarr_attrs(self) -> dict[str, Any]:
         """The attributes of an OME-Zarr image, empty for other formats."""
         raw = self._resolved_metadata.metadata['raw_image_metadata']
         return getattr(raw, 'attributes', None) or {}
@@ -537,7 +561,7 @@ class nImage(BioImage):
         )
 
     @property
-    def _recorded_layer_types(self) -> list[str]:
+    def _recorded_layer_types(self) -> list[SavedLayerType]:
         """Per channel, the type that the file records, else ``'image'``.
 
         OME-Zarr has a word for a whole image of labels, but not for one
@@ -553,10 +577,10 @@ class nImage(BioImage):
 
     def get_layer_data_tuples(
         self,
-        layer_type: str | None = None,
-        channel_types: dict[str, str] | None = None,
-        channel_kwargs: dict[str, dict] | None = None,
-    ) -> list[LayerDataTuple]:
+        layer_type: LayerName | None = None,
+        channel_types: Mapping[str, LayerName] | None = None,
+        channel_kwargs: Mapping[str, Mapping[str, Any]] | None = None,
+    ) -> list[FullLayerDataTuple]:
         """Build layer data tuples for napari.
 
         Splits multichannel data into separate layers, each with appropriate
@@ -585,7 +609,7 @@ class nImage(BioImage):
 
         Returns
         -------
-        list[LayerDataTuple]
+        list[FullLayerDataTuple]
             List of (data, metadata, layer_type) tuples.
 
         Examples
@@ -610,11 +634,14 @@ class nImage(BioImage):
 
         """
         self._notes = []
-        if self._is_label_image and not (
-            layer_type or channel_types or channel_kwargs
+        root = self._zarr_group
+        if (
+            root is not None
+            and self._is_label_image
+            and not (layer_type or channel_types or channel_kwargs)
         ):
             try:
-                return [self._label_image_tuple()]
+                return [self._label_image_tuple(root)]
             except KeyError as e:
                 # No axes, in an old or invalid file.  bioio guesses them.
                 logger.warning('Opening labels without their %s.', e)
@@ -625,21 +652,21 @@ class nImage(BioImage):
             self._notes.append('Every channel is stored as hidden.')
         return [*channels, *self._label_layer_tuples()]
 
-    def _label_image_tuple(self) -> LayerDataTuple:
+    def _label_image_tuple(self, root: zarr.Group) -> FullLayerDataTuple:
         """The Labels layer of an OME-Zarr that is itself a label image."""
         attrs = self._zarr_attrs
         multiscale = attrs.get('ome', attrs)['multiscales'][0]
         name = multiscale.get('name') or 'labels'
-        label = read_label(self.reader._zarr, name, self.reference_xarray.dims)
+        label = read_label(root, name, self.reference_xarray.dims)
         # The scene has the name of the labels, so it isn't repeated.
         source = (
             self._base_layer_name if len(self.scenes) > 1 else self.path_stem
         )
         return self._label_tuple(label, source)
 
-    def _label_layer_tuples(self) -> list[LayerDataTuple]:
+    def _label_layer_tuples(self) -> list[FullLayerDataTuple]:
         """Labels layers for the label images inside an OME-Zarr image."""
-        root = getattr(self.reader, '_zarr', None)  # only bioio-ome-zarr
+        root = self._zarr_group
         if root is None:
             return []
 
@@ -654,16 +681,20 @@ class nImage(BioImage):
                 self._notes.append(LABELS_SKIPPED)
         return tuples
 
-    def _label_tuple(self, label: LabelImage, source: str) -> LayerDataTuple:
+    def _label_tuple(
+        self, label: LabelImage, source: str
+    ) -> FullLayerDataTuple:
         """One Labels layer, in memory if it fits, named after *source*."""
         image_units = dict(
             zip(self.layer_axis_labels, self.layer_units, strict=True)
         )
-        data = label.levels
-        if not self._is_remote and self._fits_in_memory(data[0].nbytes):
+        data: ArrayLike | list[da.Array] = label.levels
+        full = label.levels[0]
+        nbytes = math.prod(full.shape) * full.dtype.itemsize
+        if not self._is_remote and self._fits_in_memory(nbytes):
             # napari can only paint on a single level, in memory.
-            data = np.asarray(data[0])
-        elif len(data) > 1:
+            data = np.asarray(full)
+        elif len(label.levels) > 1:
             kind = 'Remote' if self._is_remote else 'Large'
             self._notes.append(f'{kind} multiscale labels are read-only.')
         colormap = label.colormap(self._notes)
@@ -686,10 +717,10 @@ class nImage(BioImage):
 
     def _channel_layer_tuples(
         self,
-        layer_type: str | None,
-        channel_types: dict[str, str] | None,
-        channel_kwargs: dict[str, dict] | None,
-    ) -> list[LayerDataTuple]:
+        layer_type: LayerName | None,
+        channel_types: Mapping[str, LayerName] | None,
+        channel_kwargs: Mapping[str, Mapping[str, Any]] | None,
+    ) -> list[FullLayerDataTuple]:
         """One layer per channel (or one RGB layer) of the current scene."""
         ref = self.reference_xarray
         data = self.layer_data
@@ -733,7 +764,7 @@ class nImage(BioImage):
             (effective_type,) = layer_types
             if recorded[0] == effective_type == 'labels':
                 data = _as_label_ids(data)
-            extra_kwargs = {
+            extra_kwargs: dict[str, Any] = {
                 **(
                     display[0] if display and effective_type == 'image' else {}
                 ),
@@ -764,11 +795,13 @@ class nImage(BioImage):
             and layer_types == ['image'] * 3
             and not any('colormap' in kwargs for kwargs in display)
         ):
-            default_colors = [{'colormap': color} for color in RGB]
+            default_colors: list[dict[str, str]] = [
+                {'colormap': color} for color in RGB
+            ]
         else:
             default_colors = [{}] * len(layer_types)
 
-        tuples: list[LayerDataTuple] = []
+        tuples: list[FullLayerDataTuple] = []
         for i, effective_type in enumerate(layer_types):
             channel_name = channel_names[i]
 
@@ -808,7 +841,7 @@ class nImage(BioImage):
         return tuples
 
 
-def _as_label_ids(levels: list) -> list:
+def _as_label_ids(levels: list[ArrayLike]) -> list[ArrayLike]:
     """Integers, for labels that an OME-TIFF stores with a float image.
 
     napari refuses float labels.  The writer checked that none are rounded.

@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 # import npe2
 import pytest
 
 from ndevio._napari_reader import napari_get_reader
+
+if TYPE_CHECKING:
+    from napari import Viewer
 
 ###############################################################################
 
@@ -18,7 +23,9 @@ OME_TIFF = 'cells3d2ch_legacy.tiff'
 ###############################################################################
 
 
-def test_napari_viewer_open(resources_dir: Path, make_napari_viewer) -> None:
+def test_napari_viewer_open(
+    resources_dir: Path, make_napari_viewer: Callable[..., Viewer]
+) -> None:
     """
     Test that the napari viewer can open a file with the ndevio plugin.
 
@@ -37,7 +44,7 @@ def test_napari_viewer_open(resources_dir: Path, make_napari_viewer) -> None:
 
 
 def test_napari_viewer_open_directory(
-    resources_dir: Path, make_napari_viewer
+    resources_dir: Path, make_napari_viewer: Callable[..., Viewer]
 ) -> None:
     viewer = make_napari_viewer()
     viewer.open(
@@ -49,7 +56,9 @@ def test_napari_viewer_open_directory(
 
 
 def test_napari_viewer_open_remote(
-    make_napari_viewer, make_ome_zarr, serve_directory
+    make_napari_viewer: Callable[..., Viewer],
+    make_ome_zarr: Callable[[str], Path],
+    serve_directory: Callable[[Path], str],
 ) -> None:
     store = make_ome_zarr('0.4')
     viewer = make_napari_viewer()
@@ -98,7 +107,7 @@ def test_reader_supported_formats(
     assert callable(partial_napari_reader_function)
 
     # Get data
-    layer_data = partial_napari_reader_function(path)
+    layer_data: list[Any] = partial_napari_reader_function(path)
 
     # We should return expected number of layers
     assert layer_data is not None
@@ -130,7 +139,7 @@ def test_reader_supported_formats(
     ],
 )
 def test_for_multiscene_widget(
-    make_napari_viewer,
+    make_napari_viewer: Callable[..., Viewer],
     resources_dir: Path,
     filename: str,
     expected_shape: tuple[int, ...],
@@ -158,11 +167,10 @@ def test_for_multiscene_widget(
 
         if len(viewer.window._dock_widgets) != 0:
             # Get the second scene
-            scene_widget = (
-                viewer.window._dock_widgets[f'{Path(filename).stem} :: Scenes']
-                .widget()
-                ._magic_widget
-            )
+            widget: Any = viewer.window._dock_widgets[
+                f'{Path(filename).stem} :: Scenes'
+            ].widget()
+            scene_widget = widget._magic_widget
             assert scene_widget is not None
             assert scene_widget.viewer == viewer
 
@@ -178,11 +186,12 @@ def test_for_multiscene_widget(
             else:
                 assert data.shape == expected_shape
         else:
-            data, _, _ = reader(path)[0]
+            layers: list[Any] = reader(path)
+            data, _, _ = layers[0]
             assert data[0].shape == expected_shape
 
 
-def test_napari_get_reader_supported_formats_work(resources_dir: Path):
+def test_napari_get_reader_supported_formats_work(resources_dir: Path) -> None:
     """Test that supported formats return valid readers."""
     # PNG should work (bioio-imageio is core)
     reader_png = napari_get_reader(str(resources_dir / PNG_FILE))
@@ -210,7 +219,7 @@ def test_napari_get_reader_supported_formats_work(resources_dir: Path):
 )
 def test_napari_reader_missing_plugin_error(
     resources_dir: Path, filename: str, expected_plugin_in_error: str
-):
+) -> None:
     """Test that reading a file without the required plugin raises helpful error.
 
     When extension is recognized but required plugin isn't installed,
@@ -229,3 +238,25 @@ def test_napari_reader_missing_plugin_error(
     error_msg = str(exc_info.value)
     assert expected_plugin_in_error in error_msg
     assert 'pip install' in error_msg or 'conda install' in error_msg
+
+
+def test_missing_plugin_with_viewer_opens_installer(
+    resources_dir: Path, make_napari_viewer: Callable[..., Viewer]
+) -> None:
+    """The installer opens, without a second error that no data was read."""
+    viewer = make_napari_viewer()
+
+    layers = viewer.open(str(resources_dir / ND2_FILE), plugin='ndevio')
+
+    assert layers == []
+    assert 'Install BioIO Plugin' in viewer.window._dock_widgets
+
+
+def test_many_scenes_without_viewer_says_what_to_do(
+    resources_dir: Path,
+) -> None:
+    """There is nowhere to put the scene widget."""
+    path = str(resources_dir / RGB_TIFF)
+
+    with pytest.raises(RuntimeError, match='open_all_scenes=True'):
+        napari_get_reader(path)(path)

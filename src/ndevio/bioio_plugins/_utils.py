@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import importlib
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NotRequired, TypedDict
 
 from ._extensions import (
     BIOIO_BIOFORMATS_EXTENSIONS,
@@ -46,6 +46,17 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+
+class BioioPlugin(TypedDict):
+    """What ndevio knows about a bioio reader plugin."""
+
+    extensions: list[str]
+    description: str
+    repository: str
+    core: NotRequired[bool]  # installed with ndevio
+    note: NotRequired[str]
+
+
 # Bioio plugins and their supported extensions
 # Source: https://github.com/bioio-devs/bioio
 #
@@ -56,7 +67,7 @@ logger = logging.getLogger(__name__)
 #
 # Reader PRIORITY/ORDERING is handled by bioio itself (see bioio#162).
 # bioio uses a deterministic ordering based on extension specificity.
-BIOIO_PLUGINS = {
+BIOIO_PLUGINS: dict[str, BioioPlugin] = {
     # OME formats with excellent metadata preservation
     'bioio-ome-zarr': {
         'extensions': ['.zarr', '.zarr*'],
@@ -129,7 +140,7 @@ BIOIO_PLUGINS = {
 }
 
 # Map extensions to plugin names for quick lookup
-_EXTENSION_TO_PLUGIN = {}
+_EXTENSION_TO_PLUGIN: dict[str, list[str]] = {}
 for plugin_name, info in BIOIO_PLUGINS.items():
     for ext in info['extensions']:
         if ext not in _EXTENSION_TO_PLUGIN:

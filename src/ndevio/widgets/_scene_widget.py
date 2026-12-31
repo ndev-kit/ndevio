@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from magicgui.widgets import Container, Select
+from magicgui.widgets import Container, Select, Widget
 
 from ndevio._settings import get_ndevio_settings
 
@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 DELIMITER = ' :: '
 
 
-class nImageSceneWidget(Container):
+class nImageSceneWidget(Container[Widget]):
     """
     Widget to select a scene from a multi-scene file.
 
@@ -64,7 +64,7 @@ class nImageSceneWidget(Container):
         viewer: napari.viewer.Viewer,
         path: PathLike,
         img: nImage,
-    ):
+    ) -> None:
         """
         Initialize the nImageSceneWidget.
 
@@ -92,7 +92,7 @@ class nImageSceneWidget(Container):
         self._init_widgets()
         self._connect_events()
 
-    def _init_widgets(self):
+    def _init_widgets(self) -> None:
         self._scene_list_widget = Select(
             value=None,
             nullable=True,
@@ -100,7 +100,7 @@ class nImageSceneWidget(Container):
         )
         self.append(self._scene_list_widget)
 
-    def _connect_events(self):
+    def _connect_events(self) -> None:
         self._scene_list_widget.changed.connect(self.open_scene)
 
     def open_scene(self) -> None:
@@ -108,7 +108,7 @@ class nImageSceneWidget(Container):
         if self.settings.reader.clear_layers_on_new_scene:
             self.viewer.layers.clear()
 
-        notes = []
+        notes: list[str] = []
         for scene in self._scene_list_widget.value:
             if scene is None:
                 continue
