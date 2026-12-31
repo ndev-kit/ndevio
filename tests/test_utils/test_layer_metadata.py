@@ -14,7 +14,10 @@ from typing import Any
 import pytest
 from ome_types.model import OME, Image, Pixels
 
-from ndevio.utils._layer_metadata import LayerMetadata, build_layer_metadata
+from ndevio.utils._layer_metadata import (
+    LayerAttrs,
+    build_layer_attrs,
+)
 
 # Squeezed dims may still include C (multichannel) and S (samples).  The
 # translator excludes C, because channels are split into layers, unless the
@@ -109,42 +112,42 @@ def image() -> FakeBioImage:
 
 class TestAxisLabels:
     def test_returns_typed_result(self, image: FakeBioImage) -> None:
-        meta = build_layer_metadata(image, DIMS)
-        assert isinstance(meta, LayerMetadata)
+        meta = build_layer_attrs(image, DIMS)
+        assert isinstance(meta, LayerAttrs)
 
     def test_excludes_channel(self, image: FakeBioImage) -> None:
-        meta = build_layer_metadata(image, DIMS)
+        meta = build_layer_attrs(image, DIMS)
         assert meta.axis_labels == ('T', 'Z', 'Y', 'X')
 
     def test_rgb_excludes_samples_and_keeps_channel(
         self, image: FakeBioImage
     ) -> None:
-        meta = build_layer_metadata(image, DIMS_WITH_SAMPLES, rgb=True)
+        meta = build_layer_attrs(image, DIMS_WITH_SAMPLES, rgb=True)
         assert meta.axis_labels == ('T', '-4', 'Z', 'Y', 'X')
         assert len(meta.scale) == len(meta.units) == 5
 
     def test_samples_that_are_not_rgb_stay_an_axis(
         self, image: FakeBioImage
     ) -> None:
-        meta = build_layer_metadata(image, ('C', 'S', 'Y', 'X'))
+        meta = build_layer_attrs(image, ('C', 'S', 'Y', 'X'))
         assert meta.axis_labels == ('-3', 'Y', 'X')
         assert meta.scale == (1.0, 0.2, 0.2)
 
     def test_preserves_dims_order(self, image: FakeBioImage) -> None:
-        meta = build_layer_metadata(image, ('Y', 'X'))
+        meta = build_layer_attrs(image, ('Y', 'X'))
         assert meta.axis_labels == ('Y', 'X')
 
 
 class TestScale:
     def test_resolved_per_axis(self, image: FakeBioImage) -> None:
-        meta = build_layer_metadata(image, DIMS)
+        meta = build_layer_attrs(image, DIMS)
         assert meta.scale == (2.0, 0.5, 0.2, 0.2)
 
     def test_defaults_to_one_for_missing_axis(
         self, image: FakeBioImage
     ) -> None:
         image._scale = SimpleNamespace(T=2.0)  # only T is known
-        meta = build_layer_metadata(image, DIMS)
+        meta = build_layer_attrs(image, DIMS)
         assert meta.scale == (2.0, 1.0, 1.0, 1.0)
 
     @pytest.mark.parametrize('exc', [AttributeError, KeyError, TypeError])
@@ -152,20 +155,20 @@ class TestScale:
         self, image: FakeBioImage, exc: type[Exception]
     ) -> None:
         image._scale = exc
-        meta = build_layer_metadata(image, DIMS)
+        meta = build_layer_attrs(image, DIMS)
         assert meta.scale == (1.0, 1.0, 1.0, 1.0)
 
 
 class TestUnits:
     def test_resolved_per_axis(self, image: FakeBioImage) -> None:
-        meta = build_layer_metadata(image, DIMS)
+        meta = build_layer_attrs(image, DIMS)
         assert meta.units == ('s', 'µm', 'µm', 'µm')
 
     def test_none_for_axis_without_prop(self, image: FakeBioImage) -> None:
         image._dimension_properties = SimpleNamespace(
             T=SimpleNamespace(unit='s')
         )
-        meta = build_layer_metadata(image, DIMS)
+        meta = build_layer_attrs(image, DIMS)
         assert meta.units == ('s', None, None, None)
 
     @pytest.mark.parametrize('exc', [AttributeError, KeyError, TypeError])
@@ -173,7 +176,7 @@ class TestUnits:
         self, image: FakeBioImage, exc: type[Exception]
     ) -> None:
         image._dimension_properties = exc
-        meta = build_layer_metadata(image, DIMS)
+        meta = build_layer_attrs(image, DIMS)
         assert meta.units == (None, None, None, None)
 
     @pytest.mark.parametrize(
@@ -208,7 +211,7 @@ class TestUnits:
             scale=SimpleNamespace(X=0.5),
             metadata=OME(images=[Image(pixels=pixels)]),
         )
-        meta = build_layer_metadata(image, ('T', 'Y', 'X'))
+        meta = build_layer_attrs(image, ('T', 'Y', 'X'))
         assert meta.units == (expected[0], None, expected[1])
         assert meta.scale == (40, 1.0, 0.5)
 
@@ -217,21 +220,21 @@ class TestMetadata:
     def test_contains_image_and_raw_metadata(
         self, image: FakeBioImage
     ) -> None:
-        meta = build_layer_metadata(image, DIMS)
+        meta = build_layer_attrs(image, DIMS)
         assert meta.metadata['bioimage'] is image
         assert meta.metadata['raw_image_metadata'] == {'source': 'fake'}
 
     def test_includes_ome_metadata_when_available(
         self, image: FakeBioImage
     ) -> None:
-        meta = build_layer_metadata(image, DIMS)
+        meta = build_layer_attrs(image, DIMS)
         assert meta.metadata['ome_metadata'] == {'version': '0.4'}
 
     def test_omits_ome_metadata_on_notimplemented(
         self, image: FakeBioImage
     ) -> None:
         image._ome_metadata = NotImplementedError
-        meta = build_layer_metadata(image, DIMS)
+        meta = build_layer_attrs(image, DIMS)
         assert 'ome_metadata' not in meta.metadata
         assert 'raw_image_metadata' in meta.metadata
 
@@ -246,7 +249,7 @@ class TestMetadata:
         with caplog.at_level(
             logging.WARNING, logger='ndevio.utils._layer_metadata'
         ):
-            meta = build_layer_metadata(image, DIMS)
+            meta = build_layer_attrs(image, DIMS)
         assert 'raw_image_metadata' in meta.metadata
         assert 'ome_metadata' not in meta.metadata
         assert any(
@@ -258,6 +261,6 @@ class TestAlignment:
     def test_scale_units_aligned_with_axis_labels(
         self, image: FakeBioImage
     ) -> None:
-        meta = build_layer_metadata(image, DIMS)
+        meta = build_layer_attrs(image, DIMS)
         assert len(meta.scale) == len(meta.axis_labels)
         assert len(meta.units) == len(meta.axis_labels)

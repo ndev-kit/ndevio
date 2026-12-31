@@ -129,7 +129,9 @@ def test_switching_scenes(
     for i in (0, 1, 2, 0, 2):
         img.set_scene(i)
         _assert_shows(img, i, COLORS[i])
-        assert img.layer_scale == ((0.5, 0.5) if version >= '0.4' else (1, 1))
+        assert img.layer_attrs.scale == (
+            (0.5, 0.5) if version >= '0.4' else (1, 1)
+        )
 
 
 def test_only_the_shown_image_is_opened(
@@ -214,7 +216,7 @@ def test_invalid_ome_metadata(make_store: Callable[..., str]) -> None:
 
     assert img.scenes == ('a', 'b', 'c')
     _assert_shows(img, 0, COLORS[0])
-    assert 'ome_metadata' not in img.layer_metadata
+    assert 'ome_metadata' not in img.layer_attrs.metadata
 
 
 def test_broken_image_leaves_the_scene_as_it_was(

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
+import warnings
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
@@ -14,7 +15,7 @@ from bioio import BioImage
 from .bioio_plugins._manager import raise_unsupported_with_suggestions
 from .utils._channel_display import display_from_ome, display_from_omero
 from .utils._colormap_utils import RGB
-from .utils._layer_metadata import LayerMetadata, build_layer_metadata
+from .utils._layer_metadata import LayerAttrs, build_layer_attrs
 from .utils._layer_types import SavedLayerType, recorded_layer_types
 from .utils._layer_utils import build_layer_tuple
 from .utils._zarr_labels import (
@@ -86,11 +87,11 @@ class nImage(BioImage):
     ...     layer = Layer.create(*layer_tuple)
     ...     viewer.add_layer(layer)
 
-    Access layer properties:
+    Access layer attributes:
 
-    >>> img.layer_scale       # (1.0, 0.2, 0.2) - physical scale per dim
-    >>> img.layer_axis_labels # ('Z', 'Y', 'X')
-    >>> img.layer_units       # ('µm', 'µm', 'µm')
+    >>> img.layer_attrs.scale        # (1.0, 0.2, 0.2), physical scale
+    >>> img.layer_attrs.axis_labels  # ('Z', 'Y', 'X')
+    >>> img.layer_attrs.units        # ('µm', 'µm', 'µm')
 
     """
 
@@ -99,7 +100,7 @@ class nImage(BioImage):
     _is_remote: bool
     _reference_xarray: xr.DataArray | None
     _layer_data: list[ArrayLike] | None
-    _layer_metadata: LayerMetadata | None
+    _layer_attrs: LayerAttrs | None
     _use_dask_cache: bool | None
 
     def __init__(
@@ -150,7 +151,7 @@ class nImage(BioImage):
         # Instance state
         self._reference_xarray = None
         self._layer_data = None
-        self._layer_metadata = None
+        self._layer_attrs = None
         self._use_dask_cache = None
         # What the user may wonder about in the layers made last.  Short,
         # because napari's popups cut off after some 50 characters.
@@ -196,7 +197,7 @@ class nImage(BioImage):
 
         Extends :meth:`BioImage.set_scene` so that switching scenes clears
         this image's lazy ``reference_xarray`` / ``layer_data`` /
-        ``_layer_metadata`` caches, which are scene-specific.  Callers (scene
+        ``_layer_attrs`` caches, which are scene-specific.  Callers (scene
         widget, reader's open-all-scenes path) get correct reload behaviour
         without reaching into privates.
 
@@ -209,7 +210,7 @@ class nImage(BioImage):
         super().set_scene(scene_id)
         self._reference_xarray = None
         self._layer_data = None
-        self._layer_metadata = None
+        self._layer_attrs = None
 
     def _fits_in_memory(self, nbytes: int | None = None) -> bool:
         """Return True if *nbytes* fits comfortably in RAM.
@@ -472,99 +473,59 @@ class nImage(BioImage):
         return [f'{ch} :: {base_name}' for ch in channel_names]
 
     @property
-    def _resolved_metadata(self) -> LayerMetadata:
-        """LayerMetadata for the current scene, built lazily and cached.
+    def layer_attrs(self) -> LayerAttrs:
+        """What the current scene's layers have in common.
 
-        Mirrors the ``reference_xarray`` / ``layer_data`` cache idiom:
-        computed once on first access and invalidated by :meth:`set_scene`.
-        """
-        if self._layer_metadata is None:
-            self._layer_metadata = build_layer_metadata(
-                self, self.reference_xarray.dims, rgb=self.is_rgb
-            )
-        return self._layer_metadata
-
-    @property
-    def layer_scale(self) -> tuple[float, ...]:
-        """Physical scale for dimensions in layer data.
-
-        Uses layer_axis_labels to determine which dimensions are present,
-        then extracts scale values from BioImage.scale.
-        Defaults to 1.0 for dimensions without scale metadata.
-
-        Returns
-        -------
-        tuple[float, ...]
-            Scale tuple matching layer_axis_labels.
+        Each field has the name of the napari layer attribute it is for:
+        ``axis_labels``, ``scale``, ``units`` and ``metadata``.  The Channel
+        and singleton dimensions are left out.
 
         Examples
         --------
         >>> img = nImage("timelapse.tiff")  # T=3, Z=1, Y=10, X=10
-        >>> img.layer_axis_labels
+        >>> img.layer_attrs.axis_labels
         ('T', 'Y', 'X')
-        >>> img.layer_scale
+        >>> img.layer_attrs.scale
         (2.0, 0.2, 0.2)
-
-        """
-        return self._resolved_metadata.scale
-
-    @property
-    def layer_axis_labels(self) -> tuple[str, ...]:
-        """Dimension names for napari layers (excludes Channel and Samples).
-
-        Returns
-        -------
-        tuple[str, ...]
-            Dimension names (e.g., ('Z', 'Y', 'X')).
-
-        Examples
-        --------
-        >>> img = nImage("multichannel.tiff")  # Shape (C=2, Z=10, Y=100, X=100)
-        >>> img.layer_axis_labels
-        ('Z', 'Y', 'X')
-
-        """
-        return self._resolved_metadata.axis_labels
-
-    @property
-    def layer_units(self) -> tuple[str | None, ...]:
-        """Physical units for dimensions in layer data.
-
-        Returns
-        -------
-        tuple[str | None, ...]
-            Unit strings matching layer_axis_labels. None for dims without units.
-
-        Examples
-        --------
-        >>> img = nImage("timelapse.tiff")  # T=3, Z=1, Y=10, X=10
-        >>> # After squeezing, Z is removed
-        >>> img.layer_axis_labels
-        ('T', 'Y', 'X')
-        >>> img.layer_units
+        >>> img.layer_attrs.units
         ('s', 'µm', 'µm')
 
         """
-        return self._resolved_metadata.units
+        # Computed on first access; set_scene() clears it.
+        if self._layer_attrs is None:
+            self._layer_attrs = build_layer_attrs(
+                self, self.reference_xarray.dims, rgb=self.is_rgb
+            )
+        return self._layer_attrs
+
+    @property
+    def layer_scale(self) -> tuple[float, ...]:
+        """Deprecated since 0.11: use ``layer_attrs.scale``."""
+        _warn_moved('scale')
+        return self.layer_attrs.scale
+
+    @property
+    def layer_axis_labels(self) -> tuple[str, ...]:
+        """Deprecated since 0.11: use ``layer_attrs.axis_labels``."""
+        _warn_moved('axis_labels')
+        return self.layer_attrs.axis_labels
+
+    @property
+    def layer_units(self) -> tuple[str | None, ...]:
+        """Deprecated since 0.11: use ``layer_attrs.units``."""
+        _warn_moved('units')
+        return self.layer_attrs.units
 
     @property
     def layer_metadata(self) -> dict[str, Any]:
-        """Base metadata dict for napari layers.
-
-        Contains bioimage reference, raw metadata, and OME metadata if available.
-
-        Returns
-        -------
-        dict
-            Keys: 'bioimage', 'raw_image_metadata', and optionally 'ome_metadata'.
-
-        """
-        return self._resolved_metadata.metadata
+        """Deprecated since 0.11: use ``layer_attrs.metadata``."""
+        _warn_moved('metadata')
+        return self.layer_attrs.metadata
 
     @property
     def _channel_display(self) -> tuple[ChannelDisplay, ...]:
         """Per channel, the colour, contrast and visibility the file states."""
-        metadata = self._resolved_metadata.metadata
+        metadata = self.layer_attrs.metadata
         # Only OME-Zarr readers give a zarr group's metadata, with attributes.
         attrs = getattr(metadata['raw_image_metadata'], 'attributes', None)
         return display_from_omero(
@@ -581,7 +542,7 @@ class nImage(BioImage):
     @property
     def _zarr_attrs(self) -> dict[str, Any]:
         """The attributes of an OME-Zarr image, empty for other formats."""
-        raw = self._resolved_metadata.metadata['raw_image_metadata']
+        raw = self.layer_attrs.metadata['raw_image_metadata']
         return getattr(raw, 'attributes', None) or {}
 
     @property
@@ -604,7 +565,7 @@ class nImage(BioImage):
         if self._is_label_image:
             return ['labels'] * self.dims.C
         return recorded_layer_types(
-            self._resolved_metadata.metadata['raw_image_metadata'],
+            self.layer_attrs.metadata['raw_image_metadata'],
             self.current_scene_index,
             self.dims.C,
         )
@@ -743,7 +704,11 @@ class nImage(BioImage):
     ) -> FullLayerDataTuple:
         """One Labels layer, in memory if it fits, named after *source*."""
         image_units = dict(
-            zip(self.layer_axis_labels, self.layer_units, strict=True)
+            zip(
+                self.layer_attrs.axis_labels,
+                self.layer_attrs.units,
+                strict=True,
+            )
         )
         data: ArrayLike | list[da.Array] = label.levels
         full = label.levels[0]
@@ -759,7 +724,7 @@ class nImage(BioImage):
             data,
             layer_type='labels',
             name=f'{label.name} :: {source}',
-            metadata=self.layer_metadata,
+            metadata=self.layer_attrs.metadata,
             scale=label.scale,
             axis_labels=label.axis_labels,
             # A layer without units makes napari drop everyone's.
@@ -782,7 +747,7 @@ class nImage(BioImage):
         ref = self.reference_xarray
         data = self.layer_data
         names = self.layer_names
-        layer_meta = self._resolved_metadata
+        layer_meta = self.layer_attrs
         base_metadata = layer_meta.metadata
         scale = layer_meta.scale
         axis_labels = layer_meta.axis_labels
@@ -896,6 +861,16 @@ class nImage(BioImage):
             )
 
         return tuples
+
+
+def _warn_moved(name: str) -> None:
+    """Warn whoever read the property that calls this."""
+    warnings.warn(
+        f'nImage.layer_{name} is deprecated since ndevio 0.11 and will be '
+        f'removed in a later release. Use layer_attrs.{name} instead.',
+        DeprecationWarning,
+        stacklevel=3,
+    )
 
 
 def _as_label_ids(levels: list[ArrayLike]) -> list[ArrayLike]:

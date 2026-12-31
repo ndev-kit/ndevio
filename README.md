@@ -130,10 +130,10 @@ print(img.dims)               # e.g., <Dimensions [T: 15, C: 4, Z: 1, Y: 256, X:
 # Access napari-ready properties, note that channel and singleton dimensions are dropped
 print(img.reference_xarray)   # e.g., xarray.DataArray with dims (T, Y, X) and shape (15, 256, 256)
 print(img.layer_data[0])      # e.g. the highest resolution array; a list is returned for multiscale image support
-print(img.layer_scale)        # e.g., (1.0, 0.2, 0.2) - time interval + physical scale per dimension, napari ready
-print(img.layer_axis_labels)  # e.g., ('T', 'Y', 'X')
-print(img.layer_units)        # e.g., ('s', 'µm', 'µm')
-print(img.layer_metadata)     # e.g., a dictionary containing the 1) full BioImage object, 2) raw_image metadata and 3) OME metadata (if parsed) - accessible via `viewer.layers[n].metadata`
+print(img.layer_attrs.scale)        # e.g., (1.0, 0.2, 0.2) - time interval + physical scale per dimension, napari ready
+print(img.layer_attrs.axis_labels)  # e.g., ('T', 'Y', 'X')
+print(img.layer_attrs.units)        # e.g., ('s', 'µm', 'µm')
+print(img.layer_attrs.metadata)     # e.g., a dictionary containing the 1) full BioImage object, 2) raw_image metadata and 3) OME metadata (if parsed) - accessible via `viewer.layers[n].metadata`
 
 # A convenience method to get napari LayerDataTuples with nImage metadata for napari
 viewer = Viewer()
