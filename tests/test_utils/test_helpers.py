@@ -44,6 +44,8 @@ class TestCheckForMissingFiles:
 
         missing = check_for_missing_files([file1, file3], directory)
         assert missing == [('file3.txt', 'test_dir')]
+        assert missing[0].file == 'file3.txt'
+        assert missing[0].directory == 'test_dir'
 
     def test_missing_file_str(self, tmp_path: Path) -> None:
         """Test with string file names."""

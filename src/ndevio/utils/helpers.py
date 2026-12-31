@@ -19,7 +19,7 @@ elide_string : Elide a string if it exceeds the specified length.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
     from bioio import BioImage
@@ -27,6 +27,8 @@ if TYPE_CHECKING:
     from ndevio import nImage
 
 __all__ = [
+    'DirectoryFiles',
+    'MissingFile',
     'check_for_missing_files',
     'create_id_string',
     'elide_string',
@@ -36,10 +38,24 @@ __all__ = [
 ]
 
 
+class DirectoryFiles(NamedTuple):
+    """A directory, and the files found in it."""
+
+    directory: Path | None
+    files: list[Path]
+
+
+class MissingFile(NamedTuple):
+    """The names of a file, and of the directory that doesn't have it."""
+
+    file: str
+    directory: str
+
+
 def get_directory_and_files(
     dir_path: str | Path | None = None,
     pattern: list[str] | str | None = None,
-) -> tuple[Path | None, list[Path]]:
+) -> DirectoryFiles:
     """
     Get the directory and files in the specified directory.
 
@@ -56,8 +72,8 @@ def get_directory_and_files(
 
     Returns
     -------
-    tuple of (Path or None, list of Path)
-        A tuple containing the directory path and a list of file paths.
+    DirectoryFiles
+        The directory path and a list of file paths.
 
     """
     if pattern is None:
@@ -75,7 +91,7 @@ def get_directory_and_files(
             'gif',
         ]
     if dir_path is None:
-        return None, []
+        return DirectoryFiles(None, [])
 
     directory = Path(dir_path)
 
@@ -96,7 +112,7 @@ def get_directory_and_files(
     for p_glob in pattern_glob:
         for file in directory.glob(p_glob):
             files.append(file)
-    return directory, files
+    return DirectoryFiles(directory, files)
 
 
 def get_channel_names(img: nImage | BioImage) -> list[str]:
@@ -189,7 +205,7 @@ def create_id_string(img: nImage | BioImage, identifier: str) -> str:
 
 def check_for_missing_files(
     files: list[Path] | list[str], *directories: Path | str
-) -> list[tuple[str, str]]:
+) -> list[MissingFile]:
     """
     Check if the given files are missing in the specified directories.
 
@@ -202,8 +218,8 @@ def check_for_missing_files(
 
     Returns
     -------
-    list of tuple
-        List of tuples containing (file_name, directory_name) for missing files.
+    list of MissingFile
+        The file name and directory name of each missing file.
 
     """
     missing_files = []
@@ -216,7 +232,7 @@ def check_for_missing_files(
 
             file_loc = directory / file.name
             if not file_loc.exists():
-                missing_files.append((file.name, directory.name))
+                missing_files.append(MissingFile(file.name, directory.name))
 
     return missing_files
 
