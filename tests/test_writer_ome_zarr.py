@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import dask.array as da
 import numpy as np
 import pytest
 
@@ -794,3 +795,30 @@ class TestNapariReopened:
         )
         labels.data_setitem((np.array([1]), np.array([0]), np.array([0])), 7)
         assert labels.data[1, 0, 0] == 7
+
+
+def test_levels_are_kept_and_labels_line_up(tmp_path):
+    """A layer's own levels are saved; labels are sampled at pixel centers.
+
+    With an odd size and several chunks, blocks that are scaled one by one
+    drift from where they belong.
+    """
+    shapes = [(2501, 1303), (1251, 652), (626, 326)]
+    levels = [np.full(s, i + 1, dtype='uint8') for i, s in enumerate(shapes)]
+    columns = np.broadcast_to(np.arange(1303, dtype='uint16'), shapes[0])
+    path = tmp_path / 'a.ome.zarr'
+
+    write_layers_to_ome_zarr(
+        str(path),
+        [
+            (levels, {'name': 'DAPI'}, 'image'),
+            (da.from_array(columns, chunks=500), {'name': 'x'}, 'labels'),
+        ],
+    )
+
+    root = zarr.open_group(str(path), mode='r')
+    for i, (_, cols) in enumerate(shapes):
+        assert (root[str(i)][0] == i + 1).all()
+        saved = root[f'labels/x/{i}'][:]
+        centers = (np.arange(cols) + 0.5) * 1303 / cols - 0.5
+        assert abs(saved - centers).max() <= 0.5

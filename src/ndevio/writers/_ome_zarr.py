@@ -36,11 +36,15 @@ import shutil
 import uuid
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from ._layers import LayerSaveSpec, normalize_layer_data
+
+if TYPE_CHECKING:
+    import dask.array as da
+    from bioio_ome_zarr.writers import OMEZarrWriter
 
 logger = logging.getLogger(__name__)
 
@@ -286,7 +290,12 @@ def _write_root_image(
         values = list(values)
         return [*values[:c], channel, *values[c:]]
 
-    stacked = da.stack([_lazy(s.data_levels[0]) for s in specs], axis=c)
+    # The layers' own levels are kept, not made again from the first.
+    levels = [
+        da.stack([_lazy(level) for level in same_level], axis=c)
+        for same_level in zip(*(s.data_levels for s in specs), strict=True)
+    ]
+    dtype = levels[0].dtype
     level_shapes = [
         tuple(int(d) for d in np.shape(level)) for level in first.data_levels
     ]
@@ -295,14 +304,14 @@ def _write_root_image(
             label=spec.name,
             color=spec.color or _FALLBACK_COLORS[i % len(_FALLBACK_COLORS)],
             active=spec.visible,
-            window=_window(spec, stacked.dtype),
+            window=_window(spec, dtype),
         )
         for i, spec in enumerate(specs)
     ]
     writer = OMEZarrWriter(
         store=path,
         level_shapes=[with_channel(s, len(specs)) for s in level_shapes],
-        dtype=stacked.dtype,
+        dtype=dtype,
         zarr_format=3,
         image_name=image_name,
         channels=channels,
@@ -310,7 +319,7 @@ def _write_root_image(
         axes_units=with_channel(first.units, None),
         physical_pixel_size=with_channel(first.scale, 1.0),
     )
-    writer.write_full_volume(stacked)
+    _write_levels(writer, levels)
     return level_shapes
 
 
@@ -334,7 +343,7 @@ def _write_label(
         axes_units=list(spec.units),
         physical_pixel_size=list(spec.scale),
     )
-    writer.write_full_volume(data)
+    _write_levels(writer, [_nearest(data, s) for s in level_shapes])
 
     image_label: dict[str, Any] = {
         'version': NGFF_VERSION,
@@ -350,6 +359,32 @@ def _write_label(
     ome.pop('omero', None)  # a label image has no rendering channels
     ome['image-label'] = image_label
     group.attrs['ome'] = ome
+
+
+def _write_levels(writer: OMEZarrWriter, levels: list[da.Array]) -> None:
+    """Fill the arrays that bioio-ome-zarr made, chunk by chunk.
+
+    Its own functions make every level from the first, a block at a time,
+    which moves pixels when the sizes don't divide evenly.
+    """
+    import dask.array as da
+
+    writer.initialize()
+    # No two tasks share a chunk of the file, so they need no lock.
+    chunked = [
+        level.astype(array.dtype).rechunk(array.chunks)
+        for level, array in zip(levels, writer.datasets, strict=True)
+    ]
+    da.store(chunked, writer.datasets, lock=False)
+
+
+def _nearest(data: da.Array, shape: tuple[int, ...]) -> da.Array:
+    """*data* at a smaller size, without values that weren't there."""
+    for axis, (size, small) in enumerate(zip(data.shape, shape, strict=True)):
+        if size != small:
+            centers = (2 * np.arange(small) + 1) * size // (2 * small)
+            data = data[(slice(None),) * axis + (centers,)]
+    return data
 
 
 def _window(spec: LayerSaveSpec, dtype: np.dtype) -> dict[str, float]:
