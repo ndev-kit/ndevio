@@ -194,13 +194,25 @@ If an image contains a channel name or file name suggestive of a labels layer, n
 
 Label images stored inside an OME-Zarr image (its `labels` group) are also added as labels layers, on top of the channels.
 
+### Saving to OME-Zarr
+
+Save image and labels layers together from napari (choose `OME-Zarr (image and labels)`) or from Python, and `ndevio` opens them as the same layers again: names, scale, units, colors and contrast limits included. The store is OME-Zarr 0.5, with the labels inside the image. One labels layer saved alone is marked as labels in the standard way (`image-label`), so other software can tell.
+
+```python
+from ndevio import write_layers_to_ome_zarr
+
+write_layers_to_ome_zarr("cells.ome.zarr", [layer.as_layer_data_tuple() for layer in viewer.layers])
+```
+
+Saving from napari never replaces an existing store: save under another name. From Python, `overwrite=True` replaces the whole store, so a layer that you don't save again is gone. Labels alone never replace a store that holds an image: save them under another name, or together with the image. A store with several images (bioformats2raw or a plate) is never replaced. A store that a layer still loads its data from, such as a multiscale image you opened, is never replaced: save under another name. RGB layers are saved as red, green and blue channels, and only `scale` is saved, not `translate`, `rotate`, `shear` or `affine`.
+
 ### Customization
 
 If you need different behavior for any of these automated handling rules, please [file an issue] — we may be able to add settings to configure them!
 
 ## Coming Soon
 
-**Writers for OME-TIFF and OME-Zarr** with round-trip napari metadata support!
+**A writer for OME-TIFF** with round-trip napari metadata support!
 
 ## Contributing
 

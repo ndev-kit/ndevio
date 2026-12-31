@@ -18,7 +18,12 @@ from .utils._layer_utils import (
     build_layer_tuple,
     resolve_layer_type,
 )
-from .utils._zarr_labels import LABELS_SKIPPED, read_labels
+from .utils._zarr_labels import (
+    LABELS_SKIPPED,
+    LabelImage,
+    read_label,
+    read_labels,
+)
 
 if TYPE_CHECKING:
     import xarray as xr
@@ -517,6 +522,41 @@ class nImage(BioImage):
             metadata.get('ome_metadata'), self.current_scene_index, self._notes
         )
 
+    @property
+    def _zarr_attrs(self) -> dict:
+        """The attributes of an OME-Zarr image, empty for other formats."""
+        raw = self._resolved_metadata.metadata['raw_image_metadata']
+        return getattr(raw, 'attributes', None) or {}
+
+    @property
+    def _is_label_image(self) -> bool:
+        """Whether the whole image is an OME-Zarr label image."""
+        attrs = self._zarr_attrs
+        # napari refuses labels that aren't integers.
+        return (
+            'image-label' in attrs.get('ome', attrs)
+            and self.dtype.kind in 'iub'
+        )
+
+    @property
+    def _recorded_layer_types(self) -> list[str]:
+        """Per channel, the layer type that the file records.
+
+        OME-Zarr can say that a whole image is labels, but not that one
+        channel is, and a guess from its name can be wrong.  So the writer
+        adds an ``ndevio`` attribute.
+        """
+        if self._is_label_image:
+            return ['labels'] * self.dims.C
+        ours = self._zarr_attrs.get('ndevio')
+        types = ours.get('layer_types') if isinstance(ours, dict) else None
+        if not isinstance(types, list) or not set(types) <= {
+            'image',
+            'labels',
+        }:
+            return []
+        return types
+
     def get_layer_data_tuples(
         self,
         layer_type: str | None = None,
@@ -576,6 +616,10 @@ class nImage(BioImage):
 
         """
         self._notes = []
+        if self._is_label_image and not (
+            layer_type or channel_types or channel_kwargs
+        ):
+            return [self._label_image_tuple()]
         channels = self._channel_layer_tuples(
             layer_type, channel_types, channel_kwargs
         )
@@ -583,53 +627,64 @@ class nImage(BioImage):
             self._notes.append('Every channel is stored as hidden.')
         return [*channels, *self._label_layer_tuples()]
 
+    def _label_image_tuple(self) -> LayerDataTuple:
+        """The Labels layer of an OME-Zarr that is itself a label image."""
+        attrs = self._zarr_attrs
+        multiscale = attrs.get('ome', attrs)['multiscales'][0]
+        name = multiscale.get('name') or 'labels'
+        label = read_label(self.reader._zarr, name, self.reference_xarray.dims)
+        # The scene has the name of the labels, so it isn't repeated.
+        source = (
+            self._base_layer_name if len(self.scenes) > 1 else self.path_stem
+        )
+        return self._label_tuple(label, source)
+
     def _label_layer_tuples(self) -> list[LayerDataTuple]:
         """Labels layers for the label images inside an OME-Zarr image."""
         root = getattr(self.reader, '_zarr', None)  # only bioio-ome-zarr
         if root is None:
             return []
 
-        image_units = dict(
-            zip(self.layer_axis_labels, self.layer_units, strict=True)
-        )
         tuples = []
         for label in read_labels(
             root, self.reference_xarray.dims, self._notes
         ):
-            data = label.levels
-            if not self._is_remote and self._fits_in_memory(data[0].nbytes):
-                # napari can only paint on a single level, in memory.
-                try:
-                    data = np.asarray(data[0])
-                except Exception as e:  # noqa: BLE001 - e.g. a damaged chunk
-                    logger.warning(
-                        'Skipping label image %r: %s', label.name, e
-                    )
-                    self._notes.append(LABELS_SKIPPED)
-                    continue
-            elif len(data) > 1:
-                kind = 'Remote' if self._is_remote else 'Large'
-                self._notes.append(f'{kind} multiscale labels are read-only.')
-            colormap = label.colormap(self._notes)
-            tuples.append(
-                build_layer_tuple(
-                    data,
-                    layer_type='labels',
-                    name=f'{label.name} :: {self._base_layer_name}',
-                    metadata=self.layer_metadata,
-                    scale=label.scale,
-                    axis_labels=label.axis_labels,
-                    # A layer without units makes napari drop everyone's.
-                    units=tuple(
-                        unit or image_units.get(axis)
-                        for axis, unit in zip(
-                            label.axis_labels, label.units, strict=True
-                        )
-                    ),
-                    extra_kwargs={'colormap': colormap} if colormap else None,
-                )
-            )
+            try:
+                tuples.append(self._label_tuple(label, self._base_layer_name))
+            except Exception as e:  # noqa: BLE001 - e.g. a damaged chunk
+                logger.warning('Skipping label image %r: %s', label.name, e)
+                self._notes.append(LABELS_SKIPPED)
         return tuples
+
+    def _label_tuple(self, label: LabelImage, source: str) -> LayerDataTuple:
+        """One Labels layer, in memory if it fits, named after *source*."""
+        image_units = dict(
+            zip(self.layer_axis_labels, self.layer_units, strict=True)
+        )
+        data = label.levels
+        if not self._is_remote and self._fits_in_memory(data[0].nbytes):
+            # napari can only paint on a single level, in memory.
+            data = np.asarray(data[0])
+        elif len(data) > 1:
+            kind = 'Remote' if self._is_remote else 'Large'
+            self._notes.append(f'{kind} multiscale labels are read-only.')
+        colormap = label.colormap(self._notes)
+        return build_layer_tuple(
+            data,
+            layer_type='labels',
+            name=f'{label.name} :: {source}',
+            metadata=self.layer_metadata,
+            scale=label.scale,
+            axis_labels=label.axis_labels,
+            # A layer without units makes napari drop everyone's.
+            units=tuple(
+                unit or image_units.get(axis)
+                for axis, unit in zip(
+                    label.axis_labels, label.units, strict=True
+                )
+            ),
+            extra_kwargs={'colormap': colormap} if colormap else None,
+        )
 
     def _channel_layer_tuples(
         self,
@@ -666,6 +721,7 @@ class nImage(BioImage):
             ]
 
         display = self._channel_display
+        recorded = self._recorded_layer_types
         channel_dim = 'C'
 
         # Single channel (no C dimension to split)
@@ -676,6 +732,7 @@ class nImage(BioImage):
                 channel_types=channel_types,
                 channel_name=channel_name or '',
                 path_stem=self.path_stem,
+                recorded=recorded[0] if recorded else None,
             )
             extra_kwargs = {
                 **(
@@ -707,6 +764,7 @@ class nImage(BioImage):
                 channel_types=channel_types,
                 channel_name=channel_names[i],
                 path_stem=self.path_stem,
+                recorded=recorded[i] if i < len(recorded) else None,
             )
             for i in range(total_channels)
         ]
