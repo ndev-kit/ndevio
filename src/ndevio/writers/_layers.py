@@ -79,7 +79,8 @@ def normalize_layer_data(
             specs.extend(_normalize_rgb_as_channel_specs(entry))
         else:
             specs.append(_normalize_single_layer(entry))
-    _validate_compatible_layers(specs)
+    if not specs:
+        raise SaveNormalizationError('At least one layer is required.')
     return specs
 
 
@@ -367,7 +368,7 @@ def _normalize_units(
     )
 
 
-def _validate_compatible_layers(specs: list[LayerSaveSpec]) -> None:
+def validate_compatible_layers(specs: list[LayerSaveSpec]) -> None:
     """Validate specs for writing to a single OME-Zarr store.
 
     Image specs are stacked along the C axis at the store root; they must all
@@ -377,9 +378,6 @@ def _validate_compatible_layers(specs: list[LayerSaveSpec]) -> None:
     also present.  In a pure-labels export they are stacked to the root and are
     subject to the same C-axis compatibility rules.
     """
-    if not specs:
-        raise SaveNormalizationError('At least one layer is required.')
-
     image_specs = [s for s in specs if s.layer_type == 'image']
     labels_specs = [s for s in specs if s.layer_type == 'labels']
 
