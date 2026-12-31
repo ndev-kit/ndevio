@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 
@@ -31,9 +31,10 @@ if TYPE_CHECKING:
     from bioio_base.reader import Reader
     from bioio_base.types import ArrayLike, ImageLike
     from bioio_ome_zarr import Reader as OmeZarrReader
-    from napari.types import LayerDataTuple
+    from npe2.types import LayerName
 
     from .utils._channel_display import ChannelDisplay
+    from .utils._layer_types import LayerData
 
 logger = logging.getLogger(__name__)
 
@@ -574,10 +575,10 @@ class nImage(BioImage):
 
     def get_layer_data_tuples(
         self,
-        layer_type: str | None = None,
-        channel_types: dict[str, str] | None = None,
-        channel_kwargs: dict[str, dict[str, Any]] | None = None,
-    ) -> list[LayerDataTuple]:
+        layer_type: LayerName | None = None,
+        channel_types: Mapping[str, LayerName] | None = None,
+        channel_kwargs: Mapping[str, Mapping[str, Any]] | None = None,
+    ) -> list[LayerData]:
         """Build layer data tuples for napari.
 
         Splits multichannel data into separate layers, each with appropriate
@@ -590,11 +591,11 @@ class nImage(BioImage):
 
         Parameters
         ----------
-        layer_type : str, optional
+        layer_type : LayerName, optional
             Override layer type for ALL channels. Valid values: 'image',
             'labels', 'shapes', 'points', 'surface', 'tracks', 'vectors'.
             Takes precedence over channel_types.
-        channel_types : dict[str, str], optional
+        channel_types : dict[str, LayerName], optional
             Layer types by channel name. Channels left out keep theirs.
             e.g., {"DAPI": "image", "nuclei_mask": "labels"}
             Ignored if layer_type is set.
@@ -606,8 +607,8 @@ class nImage(BioImage):
 
         Returns
         -------
-        list[LayerDataTuple]
-            List of (data, metadata, layer_type) tuples.
+        list[LayerData]
+            A named (data, attributes, layer_type) tuple per layer.
 
         Examples
         --------
@@ -626,7 +627,7 @@ class nImage(BioImage):
 
         See Also
         --------
-        napari.layers.Layer.create : Creates a layer from a LayerDataTuple.
+        napari.layers.Layer.create : Creates a layer from a LayerData.
         https://napari.org/dev/plugins/building_a_plugin/guides.html
 
         """
@@ -649,7 +650,7 @@ class nImage(BioImage):
             self._notes.append('Every channel is stored as hidden.')
         return [*channels, *self._label_layer_tuples()]
 
-    def _label_image_tuple(self, root: zarr.Group) -> LayerDataTuple:
+    def _label_image_tuple(self, root: zarr.Group) -> LayerData:
         """The Labels layer of an OME-Zarr that is itself a label image."""
         attrs = self._zarr_attrs
         multiscale = attrs.get('ome', attrs)['multiscales'][0]
@@ -661,7 +662,7 @@ class nImage(BioImage):
         )
         return self._label_tuple(label, source)
 
-    def _label_layer_tuples(self) -> list[LayerDataTuple]:
+    def _label_layer_tuples(self) -> list[LayerData]:
         """Labels layers for the label images inside an OME-Zarr image."""
         root = self._zarr_group
         if root is None:
@@ -678,7 +679,7 @@ class nImage(BioImage):
                 self._notes.append(LABELS_SKIPPED)
         return tuples
 
-    def _label_tuple(self, label: LabelImage, source: str) -> LayerDataTuple:
+    def _label_tuple(self, label: LabelImage, source: str) -> LayerData:
         """One Labels layer, in memory if it fits, named after *source*."""
         image_units = dict(
             zip(self.layer_axis_labels, self.layer_units, strict=True)
@@ -712,10 +713,10 @@ class nImage(BioImage):
 
     def _channel_layer_tuples(
         self,
-        layer_type: str | None,
-        channel_types: dict[str, str] | None,
-        channel_kwargs: dict[str, dict[str, Any]] | None,
-    ) -> list[LayerDataTuple]:
+        layer_type: LayerName | None,
+        channel_types: Mapping[str, LayerName] | None,
+        channel_kwargs: Mapping[str, Mapping[str, Any]] | None,
+    ) -> list[LayerData]:
         """One layer per channel (or one RGB layer) of the current scene."""
         ref = self.reference_xarray
         data = self.layer_data
@@ -796,7 +797,7 @@ class nImage(BioImage):
         else:
             default_colors = [{}] * len(layer_types)
 
-        tuples: list[LayerDataTuple] = []
+        tuples: list[LayerData] = []
         for i, effective_type in enumerate(layer_types):
             channel_name = channel_names[i]
 

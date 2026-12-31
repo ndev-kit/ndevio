@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import pytest
-from napari.types import LayerDataTuple
 
+from ndevio import LayerData
 from ndevio.sampledata._sample_data import (
     ndev_logo,
     neocortex,
@@ -16,7 +16,7 @@ from ndevio.sampledata._sample_data import (
 
 
 def _validate_layer_data_tuples(
-    result: list[LayerDataTuple], expected_layer_type: str | None = None
+    result: list[LayerData], expected_layer_type: str | None = None
 ) -> None:
     """Helper to validate LayerDataTuple structure.
 
@@ -31,7 +31,7 @@ def _validate_layer_data_tuples(
     assert len(result) > 0
 
     for layer_tuple in result:
-        # LayerDataTuple is (data, kwargs, layer_type)
+        # LayerData is (data, kwargs, layer_type)
         assert isinstance(layer_tuple, tuple)
         assert len(layer_tuple) == 3
 

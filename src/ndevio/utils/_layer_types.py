@@ -7,13 +7,29 @@ an ``ndevio`` attribute in OME-Zarr, an ``ndevio`` annotation in OME-TIFF.
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 if TYPE_CHECKING:
+    from npe2.types import LayerName
     from ome_types import OME
 
 # The layers that ndevio's writers can save.
 SavedLayerType = Literal['image', 'labels']
+
+
+class LayerData(NamedTuple):
+    """A layer for napari: its ``LayerDataTuple``, with names.
+
+    ``Layer.create(*layer)`` makes the layer.
+    """
+
+    data: Any
+    """An array, or a list of them for a multiscale layer."""
+
+    attributes: dict[str, Any]
+    """Keyword arguments of the layer, such as ``name`` and ``scale``."""
+
+    layer_type: LayerName
 
 
 def recorded_layer_types(

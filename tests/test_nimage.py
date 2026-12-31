@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest import mock
 
 import numpy as np
@@ -14,6 +14,9 @@ import xarray as xr
 from bioio_base.exceptions import UnsupportedFileFormatError
 
 from ndevio import nImage
+
+if TYPE_CHECKING:
+    from npe2.types import LayerName
 
 RGB_TIFF = (
     'RGB_bad_metadata.tiff'  # has two scenes, with really difficult metadata
@@ -549,7 +552,9 @@ class TestGetLayerDataTuples:
             dims=['C', 'Y', 'X'],
             coords={'C': ['a', 'b', 'c']},
         )
-        types = {c: 'image' if c in images else 'labels' for c in 'abc'}
+        types: dict[str, LayerName] = {
+            c: 'image' if c in images else 'labels' for c in 'abc'
+        }
         layers = nImage(data).get_layer_data_tuples(channel_types=types)
         colormaps = [kw['colormap'] for _, kw, t in layers if t == 'image']
         assert colormaps == expected
@@ -1080,3 +1085,16 @@ class TestSamplesDim:
         for layer in layers:
             assert not layer.rgb
             assert layer.data.shape == (5, 16, 16)
+
+
+def test_layers_have_names_and_are_still_tuples() -> None:
+    from napari.layers import Layer
+
+    (layer,) = nImage(np.zeros((4, 4))).get_layer_data_tuples()
+
+    data, attributes, layer_type = layer
+    assert isinstance(layer, tuple)
+    assert layer.data is data
+    assert layer.attributes is attributes
+    assert layer.layer_type == layer_type == 'image'
+    assert Layer.create(*layer).name == attributes['name']

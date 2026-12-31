@@ -2,19 +2,21 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
+
+from ._layer_types import LayerData
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     from bioio_base.types import ArrayLike
-    from napari.types import LayerDataTuple
+    from npe2.types import LayerName
 
 
 def build_layer_tuple(
     data: ArrayLike | Sequence[ArrayLike],
     *,
-    layer_type: str,
+    layer_type: LayerName,
     name: str,
     metadata: dict[str, Any],
     scale: tuple[float, ...],
@@ -24,8 +26,8 @@ def build_layer_tuple(
     total_channels: int = 1,
     rgb: bool = False,
     extra_kwargs: Mapping[str, Any] | None = None,
-) -> LayerDataTuple:
-    """Build a single LayerDataTuple for napari.
+) -> LayerData:
+    """Build the data of a single layer for napari.
 
     Parameters
     ----------
@@ -55,8 +57,8 @@ def build_layer_tuple(
 
     Returns
     -------
-    LayerDataTuple
-        (data, metadata, layer_type) tuple.
+    LayerData
+        The data, attributes and type of the layer.
 
     """
     from ._colormap_utils import get_colormap_for_channel
@@ -86,5 +88,4 @@ def build_layer_tuple(
     if extra_kwargs:
         layer_kwargs.update(extra_kwargs)
 
-    # A NewType of napari, which is not imported at runtime.
-    return cast('LayerDataTuple', (data, layer_kwargs, layer_type))
+    return LayerData(data, layer_kwargs, layer_type)

@@ -11,12 +11,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from napari.types import LayerDataTuple
+    from ..utils._layer_types import LayerData
 
 SAMPLE_DIR = Path(__file__).parent / 'data'
 
 
-def ndev_logo() -> list[LayerDataTuple]:
+def ndev_logo() -> list[LayerData]:
     """Load the ndev logo image."""
     from bioio_imageio import Reader as ImageIOReader
 
@@ -28,7 +28,7 @@ def ndev_logo() -> list[LayerDataTuple]:
     ).get_layer_data_tuples()
 
 
-def scratch_assay() -> list[LayerDataTuple]:
+def scratch_assay() -> list[LayerData]:
     """Load scratch assay data with labeled nuclei and cytoplasm."""
     import pooch
     from bioio_ome_tiff import Reader as OmeTiffReader
@@ -59,7 +59,7 @@ def scratch_assay() -> list[LayerDataTuple]:
     )
 
 
-def neocortex() -> list[LayerDataTuple]:
+def neocortex() -> list[LayerData]:
     """Load neocortex 3-channel image data."""
     import pooch
     from bioio_ome_tiff import Reader as OmeTiffReader
@@ -78,7 +78,7 @@ def neocortex() -> list[LayerDataTuple]:
     ).get_layer_data_tuples()
 
 
-def neuron_raw() -> list[LayerDataTuple]:
+def neuron_raw() -> list[LayerData]:
     """Load raw neuron 4-channel image data.
 
     This sample is downloaded from Zenodo if not present locally.
@@ -105,7 +105,7 @@ def neuron_raw() -> list[LayerDataTuple]:
     )
 
 
-def neuron_labels() -> list[LayerDataTuple]:
+def neuron_labels() -> list[LayerData]:
     """Load neuron labels data."""
     from bioio_ome_tiff import Reader as OmeTiffReader
 
@@ -119,7 +119,7 @@ def neuron_labels() -> list[LayerDataTuple]:
     )
 
 
-def neuron_labels_processed() -> list[LayerDataTuple]:
+def neuron_labels_processed() -> list[LayerData]:
     """Load processed neuron labels data."""
     from bioio_ome_tiff import Reader as OmeTiffReader
 

@@ -8,6 +8,7 @@ except ImportError:
 if TYPE_CHECKING:
     from .nimage import nImage as nImage
     from .utils import helpers as helpers
+    from .utils._layer_types import LayerData as LayerData
     from .writers._ome_tiff import (
         write_layers_to_ome_tiff as write_layers_to_ome_tiff,
     )
@@ -22,6 +23,10 @@ def __getattr__(name: str) -> object:
         from .nimage import nImage
 
         return nImage
+    if name == 'LayerData':
+        from .utils._layer_types import LayerData
+
+        return LayerData
     if name == 'helpers':
         from .utils import helpers
 
@@ -38,6 +43,7 @@ def __getattr__(name: str) -> object:
 
 
 __all__ = [
+    'LayerData',
     '__version__',
     'helpers',
     'nImage',
