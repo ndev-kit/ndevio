@@ -77,8 +77,9 @@ def write_layers_to_ome_zarr(
         complete.  The whole store goes, including images and labels that
         are not in *layer_data*.  Without it, and always for a folder that
         is not a Zarr store, ``FileExistsError`` is raised.  A store that a
-        layer still loads its data from is never replaced either, and
-        labels layers alone never replace a store that holds an image.
+        layer still loads its data from is never replaced either, nor is
+        one with several images (bioformats2raw or a plate), and labels
+        layers alone never replace a store that holds an image.
 
     Returns
     -------
@@ -94,6 +95,11 @@ def write_layers_to_ome_zarr(
     if target.exists() and not is_empty_folder:
         if not _is_zarr(target):
             raise FileExistsError(f'{path} exists and is not a Zarr store.')
+        if _holds_several_images(target):
+            raise FileExistsError(
+                f'Save under another name: {path} holds several images, '
+                'which saving would delete.'
+            )
         only_labels = all(spec.layer_type == 'labels' for spec in specs)
         if only_labels and _holds_an_image(target):
             raise FileExistsError(
@@ -157,8 +163,21 @@ def _is_zarr(path: Path) -> bool:
     )
 
 
+def _holds_several_images(path: Path) -> bool:
+    """Whether the store is a bioformats2raw collection or a plate.
+
+    One scene of it can be open and in memory, so nothing else would stop
+    that scene from replacing all the others.
+    """
+    import zarr
+
+    attrs = zarr.open(str(path), mode='r').attrs.asdict()
+    ome = attrs.get('ome', attrs)  # NGFF 0.4 has its keys at the top level
+    return 'bioformats2raw.layout' in ome or 'plate' in ome
+
+
 def _holds_an_image(path: Path) -> bool:
-    """Whether the store's root is an image, or a collection of them.
+    """Whether the store's root is an image.
 
     Labels saved alone are a root image too, so those don't count.
     """
@@ -166,8 +185,6 @@ def _holds_an_image(path: Path) -> bool:
 
     attrs = zarr.open(str(path), mode='r').attrs.asdict()
     ome = attrs.get('ome', attrs)  # NGFF 0.4 has its keys at the top level
-    if 'bioformats2raw.layout' in ome or 'plate' in ome:
-        return True
     ours = attrs.get(NDEVIO_ATTR) or {}
     return 'multiscales' in ome and set(ours.get('layer_types', ())) != {
         'labels'

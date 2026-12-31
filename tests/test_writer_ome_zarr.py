@@ -448,10 +448,6 @@ class TestReplacingAStore:
         [
             (3, {'ome': {'version': '0.5', 'multiscales': [{}]}}),
             (2, {'multiscales': [{'version': '0.4'}]}),
-            (3, {'ome': {'version': '0.5', 'bioformats2raw.layout': 3}}),
-            (2, {'bioformats2raw.layout': 3}),
-            (3, {'ome': {'version': '0.5', 'plate': {}}}),
-            (2, {'plate': {}}),
             (
                 3,
                 {
@@ -463,10 +459,6 @@ class TestReplacingAStore:
         ids=[
             '0.5',
             '0.4',
-            'scenes 0.5',
-            'scenes 0.4',
-            'plate 0.5',
-            'plate 0.4',
             'ndevio',
         ],
     )
@@ -483,6 +475,30 @@ class TestReplacingAStore:
             )
         assert zarr.open_group(str(path), mode='r').attrs.asdict() == attrs
         assert [p.name for p in tmp_path.iterdir()] == ['a.ome.zarr']
+
+    @pytest.mark.parametrize('overwrite', [True, False])
+    @pytest.mark.parametrize('kind', ['image', 'labels'])
+    @pytest.mark.parametrize('key', ['bioformats2raw.layout', 'plate'])
+    @pytest.mark.parametrize('zarr_format', [2, 3])
+    def test_several_images_are_never_replaced(
+        self, tmp_path, stack, mask, zarr_format, key, kind, overwrite
+    ):
+        path = tmp_path / 'a.ome.zarr'
+        attrs = {key: 3} if zarr_format == 2 else {'ome': {key: 3}}
+        root = zarr.open_group(
+            str(path), mode='w', zarr_format=zarr_format, attributes=attrs
+        )
+        root.create_array('1/0', data=stack)
+        layer = (
+            _labels(mask, 'nuclei')
+            if kind == 'labels'
+            else (stack, {'name': 'DAPI'}, 'image')
+        )
+        with pytest.raises(FileExistsError, match='holds several images'):
+            write_layers_to_ome_zarr(str(path), [layer], overwrite=overwrite)
+        root = zarr.open_group(str(path), mode='r')
+        assert root.attrs.asdict() == attrs
+        np.testing.assert_array_equal(root['1/0'][:], stack)
 
     def test_labels_alone_replace_labels_alone(self, tmp_path, mask):
         path = tmp_path / 'a.ome.zarr'
