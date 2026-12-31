@@ -384,6 +384,24 @@ def test_viewer_says_why_it_does_not_save(
     np.testing.assert_array_equal(np.asarray(viewer.layers[0].data[0]), stack)
 
 
+def test_viewer_does_not_replace_an_image_with_labels(
+    make_napari_viewer, ndevio_plugin, tmp_path, stack, mask
+):
+    """Save the image, then select the labels and save them over it."""
+    path = tmp_path / 'a.ome.zarr'
+    viewer = make_napari_viewer()
+    viewer.add_image(stack, name='DAPI')
+    viewer.layers.save(str(path), plugin='ndevio')
+    labels = viewer.add_labels(mask, name='nuclei')
+    viewer.layers.selection = {labels}
+
+    with pytest.raises(FileExistsError, match='^Save under another name'):
+        viewer.layers.save(str(path), selected=True, plugin='ndevio')
+
+    (image,) = nImage(path).get_layer_data_tuples()
+    np.testing.assert_array_equal(_level0(image[0]), stack)
+
+
 def test_viewer_says_why_layers_do_not_fit(
     make_napari_viewer, ndevio_plugin, tmp_path, stack, mask
 ):
@@ -423,6 +441,66 @@ class TestReplacingAStore:
         image, labels = nImage(path).get_layer_data_tuples()
         np.testing.assert_array_equal(_level0(image[0]), stack)
         np.testing.assert_array_equal(_level0(labels[0]), mask)
+
+    @pytest.mark.parametrize('overwrite', [True, False])
+    @pytest.mark.parametrize(
+        ('zarr_format', 'attrs'),
+        [
+            (3, {'ome': {'version': '0.5', 'multiscales': [{}]}}),
+            (2, {'multiscales': [{'version': '0.4'}]}),
+            (3, {'ome': {'version': '0.5', 'bioformats2raw.layout': 3}}),
+            (2, {'bioformats2raw.layout': 3}),
+            (3, {'ome': {'version': '0.5', 'plate': {}}}),
+            (2, {'plate': {}}),
+            (
+                3,
+                {
+                    'ome': {'version': '0.5', 'multiscales': [{}]},
+                    'ndevio': {'layer_types': ['labels', 'image']},
+                },
+            ),
+        ],
+        ids=[
+            '0.5',
+            '0.4',
+            'scenes 0.5',
+            'scenes 0.4',
+            'plate 0.5',
+            'plate 0.4',
+            'ndevio',
+        ],
+    )
+    def test_labels_alone_do_not_replace_an_image(
+        self, tmp_path, mask, zarr_format, attrs, overwrite
+    ):
+        path = tmp_path / 'a.ome.zarr'
+        zarr.open_group(
+            str(path), mode='w', zarr_format=zarr_format, attributes=attrs
+        )
+        with pytest.raises(FileExistsError, match='^Save under another name'):
+            write_layers_to_ome_zarr(
+                str(path), [_labels(mask, 'nuclei')], overwrite=overwrite
+            )
+        assert zarr.open_group(str(path), mode='r').attrs.asdict() == attrs
+        assert [p.name for p in tmp_path.iterdir()] == ['a.ome.zarr']
+
+    def test_labels_alone_replace_labels_alone(self, tmp_path, mask):
+        path = tmp_path / 'a.ome.zarr'
+        write_layers_to_ome_zarr(str(path), [_labels(mask, 'nuclei')])
+        write_layers_to_ome_zarr(
+            str(path), [_labels(mask * 3, 'nuclei')], overwrite=True
+        )
+        ((data, _, kind),) = nImage(path).get_layer_data_tuples()
+        assert kind == 'labels'
+        np.testing.assert_array_equal(_level0(data), mask * 3)
+
+    def test_labels_alone_replace_a_plain_array(self, tmp_path, mask):
+        path = tmp_path / 'a.zarr'
+        zarr.save_array(str(path), mask)
+        write_layers_to_ome_zarr(
+            str(path), [_labels(mask, 'nuclei')], overwrite=True
+        )
+        assert _kinds(path) == ['labels']
 
     def test_layers_that_read_from_another_store(self, tmp_path, stack):
         first, second = tmp_path / 'a.ome.zarr', tmp_path / 'b.ome.zarr'
