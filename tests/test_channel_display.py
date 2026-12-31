@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 import zarr
 from bioio_ome_tiff.writers import OmeTiffWriter
+from napari.layers import Image
 
 from ndevio import nImage
 
@@ -19,9 +20,9 @@ def _window(start, end, low=0, high=65535):
 
 @pytest.fixture
 def make_store(tmp_path):
-    """Write a CYX uint16 store with these ``omero`` channels."""
+    """Write a CYX store with these ``omero`` channels."""
 
-    def _make(channels, *, version='0.5', levels=1, n=3):
+    def _make(channels, *, version='0.5', levels=1, n=3, dtype='uint16'):
         path = tmp_path / 'image.ome.zarr'
         root = zarr.open_group(
             path, mode='w', zarr_format=2 if version == '0.4' else 3
@@ -31,9 +32,9 @@ def make_store(tmp_path):
             size = 16 // 2**level
             root.create_array(
                 str(level),
-                data=np.arange(n * size * size, dtype='uint16').reshape(
-                    n, size, size
-                ),
+                data=np.arange(n * size * size)
+                .reshape(n, size, size)
+                .astype(dtype),
             )
             scale = [1.0, 2.0**level, 2.0**level]
             datasets.append(
@@ -109,6 +110,67 @@ def test_defaults_apply_when_nothing_was_chosen(make_store, channels):
 
     assert [kw['colormap'] for kw in layers] == CYCLE
     assert not any('contrast_limits' in kw for kw in layers)
+
+
+@pytest.mark.parametrize('levels', [1, 2])
+@pytest.mark.parametrize(
+    'channels',
+    [
+        pytest.param(None, id='no omero'),
+        pytest.param([{'color': 'FFFFFF'}] * 3, id='all white'),
+    ],
+)
+def test_three_uint8_channels_open_as_a_photo(make_store, channels, levels):
+    path = make_store(channels, dtype='uint8', levels=levels)
+
+    layers = [
+        Image(d, **kw) for d, kw, _ in nImage(path).get_layer_data_tuples()
+    ]
+
+    assert [layer.colormap.name for layer in layers] == [
+        'red',
+        'green',
+        'blue',
+    ]
+    # Stretching the channels separately would change the photo's colours.
+    assert [tuple(layer.contrast_limits) for layer in layers] == [(0, 255)] * 3
+
+
+@pytest.mark.parametrize(
+    ('channels', 'dtype', 'expected'),
+    [
+        pytest.param([{}] * 3, 'uint16', CYCLE, id='uint16'),
+        pytest.param([{}] * 2, 'uint8', ['magenta', 'green'], id='two'),
+        pytest.param([{}] * 4, 'uint8', [*CYCLE, 'blue'], id='four'),
+        pytest.param(
+            [{}, {'color': '00FF00'}, {}],
+            'uint8',
+            ['cyan', '#00ff00', 'yellow'],
+            id='one stored color',
+        ),
+        pytest.param(
+            [{'label': 'a'}, {'label': 'b'}, {'label': 'mask'}],
+            'uint8',
+            ['cyan', 'magenta', None],
+            id='one labels channel',
+        ),
+    ],
+)
+def test_other_channels_are_not_a_photo(make_store, channels, dtype, expected):
+    layers = _layers(make_store(channels, n=len(channels), dtype=dtype))
+
+    assert [kw.get('colormap') for kw in layers] == expected
+
+
+def test_channel_kwargs_win_over_photo_colors(make_store):
+    channels = [{'label': n} for n in 'abc']
+
+    layers = _layers(
+        make_store(channels, dtype='uint8'),
+        channel_kwargs={'b': {'colormap': 'magma'}},
+    )
+
+    assert [kw['colormap'] for kw in layers] == ['red', 'magma', 'blue']
 
 
 def test_zarr_colors_may_start_with_a_hash(make_store):

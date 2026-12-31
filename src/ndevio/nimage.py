@@ -11,6 +11,7 @@ from bioio import BioImage
 
 from .bioio_plugins._manager import raise_unsupported_with_suggestions
 from .utils._channel_display import display_from_ome, display_from_omero
+from .utils._colormap_utils import RGB
 from .utils._layer_metadata import LayerMetadata, build_layer_metadata
 from .utils._layer_utils import (
     build_layer_tuple,
@@ -607,15 +608,32 @@ class nImage(BioImage):
         channel_axis = ref.dims.index(channel_dim)
         total_channels = ref.shape[channel_axis]
 
+        layer_types = [
+            resolve_layer_type(
+                global_override=layer_type,
+                channel_types=channel_types,
+                channel_name=channel_names[i],
+                path_stem=self.path_stem,
+            )
+            for i in range(total_channels)
+        ]
+
+        # Slide scans are often stored as a photo split into three plain
+        # channels, with nothing in the file saying so.  napari shows uint8
+        # at its full range, so the photo's colours come out right.
+        if (
+            ref.dtype == 'uint8'
+            and layer_types == ['image'] * 3
+            and not any('colormap' in kwargs for kwargs in display)
+        ):
+            default_colors = [{'colormap': color} for color in RGB]
+        else:
+            default_colors = [{}] * total_channels
+
         tuples: list[LayerDataTuple] = []
         for i in range(total_channels):
             channel_name = channel_names[i]
-            effective_type = resolve_layer_type(
-                global_override=layer_type,
-                channel_types=channel_types,
-                channel_name=channel_name,
-                path_stem=self.path_stem,
-            )
+            effective_type = layer_types[i]
 
             # Slice along channel axis for each resolution level
             slices: list[slice | int] = [slice(None)] * ref.ndim
@@ -623,6 +641,7 @@ class nImage(BioImage):
             channel_data = [arr[tuple(slices)] for arr in data]
 
             extra_kwargs = {
+                **default_colors[i],
                 **(
                     display[i]
                     if i < len(display) and effective_type == 'image'
