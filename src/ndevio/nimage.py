@@ -259,6 +259,23 @@ class nImage(BioImage):
         return self._use_dask_cache
 
     @property
+    def xarray_data(self) -> xr.DataArray:
+        """The pixels, read into memory once.
+
+        After reading a file, bioio and its reader each replace their lazy
+        dask array by one made from the pixels, and dask copies them.  An
+        image would take three times its size in memory.  Putting the lazy
+        arrays back frees the copies.
+        """
+        if self._xarray_data is not None or self.path is None:
+            return super().xarray_data
+        lazy, reader_lazy = self.xarray_dask_data, self.reader.xarray_dask_data
+        pixels = super().xarray_data
+        self._xarray_dask_data = lazy
+        self.reader._xarray_dask_data = reader_lazy
+        return pixels
+
+    @property
     def reference_xarray(self) -> xr.DataArray:
         """Image data as xarray DataArray for metadata determination.
 
