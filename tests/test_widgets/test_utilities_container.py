@@ -1,4 +1,8 @@
+from __future__ import annotations
+
+from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING, Any, NoReturn
 
 import natsort
 import numpy as np
@@ -11,6 +15,13 @@ from ndevio.widgets._utilities_container import (
     concatenate_and_save_files,
     extract_and_save_scenes_ome_tiff,
 )
+
+if TYPE_CHECKING:
+    from napari import Viewer
+    from pytestqt.qtbot import QtBot
+
+# An image, a shape or shapes, labels, and the dims.
+LayerArrays = tuple[np.ndarray, np.ndarray | list[np.ndarray], np.ndarray, str]
 
 image_2d = np.asarray([[0, 0, 1, 1], [0, 0, 1, 1], [2, 2, 1, 1], [2, 2, 1, 1]])
 shapes_2d = np.array([[0.25, 0.25], [0.25, 2.75], [2.75, 2.75], [2.75, 0.25]])
@@ -49,16 +60,16 @@ labels_4d = np.array(
         (image_4d, shapes_4d, labels_4d, 'TZYX'),
     ]
 )
-def test_data(request: pytest.FixtureRequest):
+def test_data(request: pytest.FixtureRequest) -> LayerArrays:
     return request.param
 
 
 def test_save_shapes_as_labels(
-    qtbot,
-    make_napari_viewer,
+    qtbot: QtBot,
+    make_napari_viewer: Callable[..., Viewer],
     tmp_path: Path,
-    test_data,
-):
+    test_data: LayerArrays,
+) -> None:
     test_image, test_shape, _, _squeezed_dims = test_data
 
     viewer = make_napari_viewer()
@@ -66,7 +77,7 @@ def test_save_shapes_as_labels(
     viewer.add_shapes(test_shape)
     container = UtilitiesContainer(viewer)
 
-    container._viewer.layers.selection.active = viewer.layers['test_shape']
+    viewer.layers.selection.active = viewer.layers['test_shape']
     container._save_directory.value = tmp_path
     container._save_name.value = 'test'
 
@@ -82,7 +93,12 @@ def test_save_shapes_as_labels(
     assert saved_img.channel_names == ['Shapes']
 
 
-def test_save_labels(qtbot, make_napari_viewer, tmp_path: Path, test_data):
+def test_save_labels(
+    qtbot: QtBot,
+    make_napari_viewer: Callable[..., Viewer],
+    tmp_path: Path,
+    test_data: LayerArrays,
+) -> None:
     _, _, test_labels, squeezed_dims = test_data
 
     viewer = make_napari_viewer()
@@ -108,15 +124,18 @@ def test_save_labels(qtbot, make_napari_viewer, tmp_path: Path, test_data):
 
 
 def test_save_image_layer(
-    qtbot, make_napari_viewer, test_data, tmp_path: Path
-):
+    qtbot: QtBot,
+    make_napari_viewer: Callable[..., Viewer],
+    test_data: LayerArrays,
+    tmp_path: Path,
+) -> None:
     test_image, _, _, squeezed_dims = test_data
     viewer = make_napari_viewer()
     viewer.add_image(test_image)
     container = UtilitiesContainer(viewer)
 
-    container._viewer.layers.selection.active = viewer.layers['test_image']
-    container._channel_names.value = ['0']
+    viewer.layers.selection.active = viewer.layers['test_image']
+    container._channel_names.value = "['0']"
     container._save_directory.value = tmp_path
     container._save_name.value = 'test'
 
@@ -133,15 +152,18 @@ def test_save_image_layer(
 
 
 def test_save_multi_layer(
-    qtbot, make_napari_viewer, test_data, tmp_path: Path
-):
+    qtbot: QtBot,
+    make_napari_viewer: Callable[..., Viewer],
+    test_data: LayerArrays,
+    tmp_path: Path,
+) -> None:
     test_image, _, test_labels, squeezed_dims = test_data
     viewer = make_napari_viewer()
     viewer.add_image(test_image)
     viewer.add_labels(test_labels)
     container = UtilitiesContainer(viewer)
 
-    container._viewer.layers.selection = [
+    viewer.layers.selection = [
         viewer.layers['test_labels'],
         viewer.layers['test_image'],
     ]
@@ -159,7 +181,9 @@ def test_save_multi_layer(
     assert saved_img.shape[1] == 2  # two channels (C dimension is index 1)
 
 
-def _save_only_layer(viewer, save_directory: Path) -> UtilitiesContainer:
+def _save_only_layer(
+    viewer: Viewer, save_directory: Path
+) -> UtilitiesContainer:
     """Start saving the viewer's only layer from the widget."""
     viewer.layers.selection.active = viewer.layers[0]
     container = UtilitiesContainer(viewer)
@@ -170,8 +194,8 @@ def _save_only_layer(viewer, save_directory: Path) -> UtilitiesContainer:
 
 
 def test_save_labels_keeps_large_ids(
-    qtbot, make_napari_viewer, tmp_path: Path
-):
+    qtbot: QtBot, make_napari_viewer: Callable[..., Viewer], tmp_path: Path
+) -> None:
     labels = np.array([[0, 1], [32768, 65535]])
     viewer = make_napari_viewer()
     viewer.add_labels(labels)
@@ -192,8 +216,12 @@ def test_save_labels_keeps_large_ids(
     ],
 )
 def test_saved_labels_reopen_as_labels(
-    qtbot, make_napari_viewer, tmp_path: Path, image, highest
-):
+    qtbot: QtBot,
+    make_napari_viewer: Callable[..., Viewer],
+    tmp_path: Path,
+    image: np.ndarray | None,
+    highest: int,
+) -> None:
     """Also after the file is concatenated, or its scene is extracted."""
     labels = labels_2d * highest
     viewer = make_napari_viewer()
@@ -233,7 +261,9 @@ def test_saved_labels_reopen_as_labels(
         (2**32 - 1, np.uint32),
     ],
 )
-def test_as_saveable_labels_picks_a_dtype_that_fits(max_id, expected):
+def test_as_saveable_labels_picks_a_dtype_that_fits(
+    max_id: int, expected: type[np.unsignedinteger] | type[np.signedinteger]
+) -> None:
     labels = np.array([0, max_id], dtype=np.uint64)
 
     saveable = _as_saveable_labels(labels)
@@ -242,14 +272,14 @@ def test_as_saveable_labels_picks_a_dtype_that_fits(max_id, expected):
     np.testing.assert_array_equal(saveable, labels)
 
 
-def test_as_saveable_labels_refuses_ids_that_do_not_fit():
+def test_as_saveable_labels_refuses_ids_that_do_not_fit() -> None:
     with pytest.raises(ValueError, match='too large'):
         _as_saveable_labels(np.array([0, 2**32], dtype=np.uint64))
 
 
 def test_save_multiscale_layer_at_full_resolution(
-    qtbot, make_napari_viewer, tmp_path: Path
-):
+    qtbot: QtBot, make_napari_viewer: Callable[..., Viewer], tmp_path: Path
+) -> None:
     full = np.arange(64 * 64, dtype=np.uint16).reshape(64, 64)
     viewer = make_napari_viewer()
     viewer.add_image([full, full[::2, ::2]], multiscale=True)
@@ -263,8 +293,11 @@ def test_save_multiscale_layer_at_full_resolution(
 
 @pytest.mark.parametrize('shape', [(8, 9, 3), (8, 9, 4), (5, 8, 9, 3)])
 def test_save_rgb_layer_reopens_as_rgb(
-    qtbot, make_napari_viewer, tmp_path: Path, shape
-):
+    qtbot: QtBot,
+    make_napari_viewer: Callable[..., Viewer],
+    tmp_path: Path,
+    shape: tuple[int, ...],
+) -> None:
     rgb = np.arange(np.prod(shape), dtype=np.uint16).reshape(shape)
     viewer = make_napari_viewer()
     viewer.add_image(rgb, rgb=True)
@@ -289,8 +322,8 @@ def test_save_rgb_layer_reopens_as_rgb(
 
 
 def test_save_rgb_layer_with_others_is_refused(
-    make_napari_viewer, tmp_path: Path
-):
+    make_napari_viewer: Callable[..., Viewer], tmp_path: Path
+) -> None:
     viewer = make_napari_viewer()
     viewer.add_image(np.zeros((8, 8, 3), dtype=np.uint8), rgb=True)
     viewer.add_image(np.zeros((8, 8)))
@@ -306,14 +339,14 @@ def test_save_rgb_layer_with_others_is_refused(
 
 @pytest.mark.parametrize('kind', ['layers', 'scenes'])
 def test_failed_save_is_not_reported_as_saved(
-    qtbot,
-    make_napari_viewer,
-    monkeypatch,
+    qtbot: QtBot,
+    make_napari_viewer: Callable[..., Viewer],
+    monkeypatch: pytest.MonkeyPatch,
     resources_dir: Path,
     tmp_path: Path,
-    kind,
-):
-    def fail(*args, **kwargs):
+    kind: str,
+) -> None:
+    def fail(*args: Any, **kwargs: Any) -> NoReturn:
         raise OSError('disk full')
 
     monkeypatch.setattr('bioio.writers.OmeTiffWriter.save', fail)
@@ -341,13 +374,16 @@ def test_failed_save_is_not_reported_as_saved(
 
 
 @pytest.fixture
-def test_rgb_image(resources_dir: Path):
+def test_rgb_image(resources_dir: Path) -> tuple[Path, nImage]:
     path = resources_dir / 'RGB_bad_metadata.tiff'
     img = nImage(path)
     return path, img
 
 
-def test_update_metadata_from_file(make_napari_viewer, test_rgb_image):
+def test_update_metadata_from_file(
+    make_napari_viewer: Callable[..., Viewer],
+    test_rgb_image: tuple[Path, nImage],
+) -> None:
     viewer = make_napari_viewer()
     container = UtilitiesContainer(viewer)
 
@@ -364,13 +400,15 @@ def test_update_metadata_from_file(make_napari_viewer, test_rgb_image):
     assert container._channel_names.value == "['red', 'green', 'blue']"
 
 
-def test_update_metadata_from_layer(make_napari_viewer, test_data):
+def test_update_metadata_from_layer(
+    make_napari_viewer: Callable[..., Viewer], test_data: LayerArrays
+) -> None:
     test_image, _, _, _ = test_data
     viewer = make_napari_viewer()
     viewer.add_image(test_image, scale=(2, 3))
     container = UtilitiesContainer(viewer)
 
-    container._viewer.layers.selection.active = viewer.layers['test_image']
+    viewer.layers.selection.active = viewer.layers['test_image']
     container.update_metadata_from_layer()
 
     assert (
@@ -380,13 +418,15 @@ def test_update_metadata_from_layer(make_napari_viewer, test_data):
 
 
 @pytest.fixture
-def test_czi_image(resources_dir: Path):
+def test_czi_image(resources_dir: Path) -> tuple[Path, nImage]:
     path = resources_dir / '0T-4C-0Z-7pos.czi'
     img = nImage(path)
     return path, img
 
 
-def test_save_files_as_ome_tiff(test_czi_image, tmp_path: Path, qtbot):
+def test_save_files_as_ome_tiff(
+    test_czi_image: tuple[Path, nImage], tmp_path: Path, qtbot: QtBot
+) -> None:
     path, _ = test_czi_image
     container = UtilitiesContainer()
     container._files.value = path
@@ -406,7 +446,7 @@ def test_save_files_as_ome_tiff(test_czi_image, tmp_path: Path, qtbot):
 
 
 @pytest.mark.parametrize('num_files', [1, 2])
-def test_select_next_images(resources_dir: Path, num_files: int):
+def test_select_next_images(resources_dir: Path, num_files: int) -> None:
     container = UtilitiesContainer()
 
     image_dir = resources_dir / 'test_czis'
@@ -415,13 +455,12 @@ def test_select_next_images(resources_dir: Path, num_files: int):
     # sort the files
     all_image_files = natsort.os_sorted(all_image_files)
 
-    container._files.value = all_image_files[:num_files]
+    container._files.value = tuple(all_image_files[:num_files])
 
     container.select_next_images()
 
     selected_files = container._files.value
-    if isinstance(selected_files, tuple):
-        selected_files = list(selected_files)
+    assert isinstance(selected_files, tuple)
 
     assert len(selected_files) == num_files
 
@@ -429,14 +468,16 @@ def test_select_next_images(resources_dir: Path, num_files: int):
         assert selected_files[i] == all_image_files[i + num_files]
 
 
-def test_batch_concatenate_files(tmp_path: Path, resources_dir: Path, qtbot):
+def test_batch_concatenate_files(
+    tmp_path: Path, resources_dir: Path, qtbot: QtBot
+) -> None:
     container = UtilitiesContainer()
     image_dir = resources_dir / 'test_czis'
     all_image_files = list(image_dir.iterdir())
 
     all_image_files = natsort.os_sorted(all_image_files)
 
-    container._files.value = all_image_files[:1]
+    container._files.value = tuple(all_image_files[:1])
 
     container._save_directory.value = tmp_path
     container._save_directory_prefix.value = 'test'
@@ -453,7 +494,9 @@ def test_batch_concatenate_files(tmp_path: Path, resources_dir: Path, qtbot):
     )
 
 
-def test_batch_cancel_button(tmp_path: Path, resources_dir: Path, qtbot):
+def test_batch_cancel_button(
+    tmp_path: Path, resources_dir: Path, qtbot: QtBot
+) -> None:
     """Test that cancel button stops the batch runner."""
     container = UtilitiesContainer()
     image_dir = resources_dir / 'test_czis'
@@ -482,7 +525,7 @@ def test_batch_cancel_button(tmp_path: Path, resources_dir: Path, qtbot):
     assert not container._batch_runner.is_running
 
 
-def test_batch_error_callback(qtbot):
+def test_batch_error_callback(qtbot: QtBot) -> None:
     """Test that error callback updates progress bar label."""
     from unittest.mock import MagicMock
 
@@ -504,7 +547,7 @@ def test_batch_error_callback(qtbot):
     assert 'Test error message' in container._progress_bar.label
 
 
-def test_batch_button_state_toggle(qtbot):
+def test_batch_button_state_toggle(qtbot: QtBot) -> None:
     """Test that batch button toggles between run and cancel states."""
     container = UtilitiesContainer()
 
@@ -520,7 +563,9 @@ def test_batch_button_state_toggle(qtbot):
     assert container._concatenate_batch_button.text == 'Batch Concat.'
 
 
-def test_save_scenes_ome_tiff(test_czi_image, tmp_path: Path, qtbot):
+def test_save_scenes_ome_tiff(
+    test_czi_image: tuple[Path, nImage], tmp_path: Path, qtbot: QtBot
+) -> None:
     path, _ = test_czi_image
     container = UtilitiesContainer()
     container._files.value = path
@@ -539,7 +584,9 @@ def test_save_scenes_ome_tiff(test_czi_image, tmp_path: Path, qtbot):
     assert len(list(save_dir.glob('*.tiff'))) == 7
 
 
-def test_extract_and_save_scenes_ome_tiff(test_czi_image, tmp_path: Path):
+def test_extract_and_save_scenes_ome_tiff(
+    test_czi_image: tuple[Path, nImage], tmp_path: Path
+) -> None:
     """Test the pure function for extracting scenes directly."""
     from ndevio.widgets._utilities_container import (
         extract_and_save_scenes_ome_tiff,
@@ -560,8 +607,8 @@ def test_extract_and_save_scenes_ome_tiff(test_czi_image, tmp_path: Path):
 
 
 def test_extract_and_save_scenes_ome_tiff_specific_scenes(
-    test_czi_image, tmp_path: Path
-):
+    test_czi_image: tuple[Path, nImage], tmp_path: Path
+) -> None:
     """Test extracting specific scenes only."""
     from ndevio.widgets._utilities_container import (
         extract_and_save_scenes_ome_tiff,
@@ -579,7 +626,10 @@ def test_extract_and_save_scenes_ome_tiff_specific_scenes(
     assert len(list(save_dir.glob('*.tiff'))) == 2
 
 
-def test_open_images(make_napari_viewer, test_rgb_image):
+def test_open_images(
+    make_napari_viewer: Callable[..., Viewer],
+    test_rgb_image: tuple[Path, nImage],
+) -> None:
     viewer = make_napari_viewer()
     container = UtilitiesContainer(viewer)
 
@@ -595,7 +645,9 @@ def test_open_images(make_napari_viewer, test_rgb_image):
     assert container._channel_names.value == "['red', 'green', 'blue']"
 
 
-def test_canvas_export_figure(make_napari_viewer, tmp_path: Path):
+def test_canvas_export_figure(
+    make_napari_viewer: Callable[..., Viewer], tmp_path: Path
+) -> None:
     viewer = make_napari_viewer()
     viewer.add_image(image_4d)
     container = UtilitiesContainer(viewer)
@@ -617,7 +669,9 @@ def test_canvas_export_figure(make_napari_viewer, tmp_path: Path):
     assert 'Exporting Figure only works in 2D mode' in container._results.value
 
 
-def test_canvas_screenshot(make_napari_viewer, tmp_path: Path):
+def test_canvas_screenshot(
+    make_napari_viewer: Callable[..., Viewer], tmp_path: Path
+) -> None:
     viewer = make_napari_viewer()
     viewer.add_image(image_4d)
     container = UtilitiesContainer(viewer)
@@ -634,13 +688,13 @@ def test_canvas_screenshot(make_napari_viewer, tmp_path: Path):
     assert expected_save_loc.stat().st_size > 0
 
 
-def test_rescale_by(make_napari_viewer):
+def test_rescale_by(make_napari_viewer: Callable[..., Viewer]) -> None:
     viewer = make_napari_viewer()
     image_2d = np.random.random((10, 10))
     image_3d = np.random.random((10, 10, 10))
 
-    layer_2d = viewer.add_image(image_2d)
-    layer_3d = viewer.add_image(image_3d)
+    layer_2d: Any = viewer.add_image(image_2d)
+    layer_3d: Any = viewer.add_image(image_3d)
 
     container = UtilitiesContainer(viewer)
     container._scale_tuple.value = (5, 2, 3)
@@ -656,7 +710,7 @@ def test_rescale_by(make_napari_viewer):
     assert layer_3d.scale[2] == 3
 
 
-def test_get_dims_for_shape_layer():
+def test_get_dims_for_shape_layer() -> None:
     container = UtilitiesContainer()
     container._squeezed_dims_order = 'YX'
     container._squeezed_dims = (20, 30)
