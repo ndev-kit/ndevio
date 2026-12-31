@@ -105,10 +105,17 @@ class nImage(BioImage):
                 raise
             from .bioio_plugins._bioformats2raw import reader_for
 
-            reader = reader_for(image, kwargs.get('fs_kwargs'))
+            reader = reader_for(image, kwargs.get('fs_kwargs') or {})
             if reader is None:
                 raise_unsupported_with_suggestions(image)
             super().__init__(image, reader=reader, **kwargs)
+
+        # bioio opens an OME-Zarr plate, but finds nothing to read in it.  This
+        # is no UnsupportedFileFormatError, because no other reader would help.
+        if not self.scenes:
+            from .bioio_plugins._bioformats2raw import no_images_message
+
+            raise ValueError(no_images_message(image, self.metadata))
 
         # Load one YX plane per dask task by default, so moving through Z
         # doesn't load the whole volume.  This is set here and not passed to
