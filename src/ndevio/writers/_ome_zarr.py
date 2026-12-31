@@ -19,9 +19,10 @@ labels layers          ``labels/<name>``, an image-label with the image's
                        levels; a direct colormap becomes ``image-label.colors``
 =====================  ==================================================
 
-When only labels layers are saved there is no image to put them under, so
-they are stacked as the root image.  An ``ndevio`` attribute records the
-layer type of each channel, so that nImage doesn't guess it from the names.
+One labels layer saved alone is an image-label at the root.  The spec has no
+place for several without an image, so those are stacked as the channels of
+the root image.  An ``ndevio`` attribute records the layer type of each
+channel, so that nImage doesn't guess it from the names.
 
 Data is written chunk by chunk through dask.  To convert files, use
 bioio-conversion (https://github.com/bioio-devs/bioio-conversion), which
@@ -194,9 +195,10 @@ def _holds_an_image(path: Path) -> bool:
     attrs = zarr.open(str(path), mode='r').attrs.asdict()
     ome = attrs.get('ome', attrs)  # NGFF 0.4 has its keys at the top level
     ours = attrs.get(NDEVIO_ATTR) or {}
-    return 'multiscales' in ome and set(ours.get('layer_types', ())) != {
-        'labels'
-    }
+    is_labels = 'image-label' in ome or (
+        set(ours.get('layer_types', ())) == {'labels'}
+    )
+    return 'multiscales' in ome and not is_labels
 
 
 def _reads_from(level: Any, folder: Path) -> bool:
@@ -243,6 +245,9 @@ def _write_specs(
 
     images = [s for s in specs if s.layer_type == 'image']
     labels = [s for s in specs if s.layer_type == 'labels']
+    if not images and len(labels) == 1:
+        _write_label(path, labels[0], _lazy_levels(labels[0]))
+        return
     root_specs, label_specs = (images, labels) if images else (labels, [])
 
     level_shapes = _write_root_image(path, root_specs, image_name)
@@ -259,7 +264,14 @@ def _write_specs(
             'labels': folders,
         }
         for spec, folder in zip(label_specs, folders, strict=True):
-            _write_label(f'{path}/{LABELS_GROUP}/{folder}', spec, level_shapes)
+            # The spec wants the image's levels.
+            data = _lazy_levels(spec)[0]
+            _write_label(
+                f'{path}/{LABELS_GROUP}/{folder}',
+                spec,
+                [_nearest(data, shape) for shape in level_shapes],
+                image='../../',
+            )
 
 
 def _label_folders(names: list[str]) -> list[str]:
@@ -330,29 +342,28 @@ def _write_root_image(
 def _write_label(
     path: str,
     spec: LayerSaveSpec,
-    level_shapes: list[tuple[int, ...]],
+    levels: list[da.Array],
+    image: str | None = None,
 ) -> None:
-    """Write one image-label with the image's levels."""
+    """Write one image-label.  *image* is where its image is, if it has one."""
     import zarr
     from bioio_ome_zarr.writers import OMEZarrWriter
 
-    data = _lazy_levels(spec)[0]
     writer = OMEZarrWriter(
         store=path,
-        level_shapes=level_shapes,
-        dtype=data.dtype,
+        level_shapes=[level.shape for level in levels],
+        dtype=levels[0].dtype,
         zarr_format=3,
         image_name=spec.name,
         axes_names=[a.lower() for a in spec.axis_labels],
         axes_units=list(spec.units),
         physical_pixel_size=list(spec.scale),
     )
-    _write_levels(writer, [_nearest(data, s) for s in level_shapes])
+    _write_levels(writer, levels)
 
-    image_label: dict[str, Any] = {
-        'version': NGFF_VERSION,
-        'source': {'image': '../../'},
-    }
+    image_label: dict[str, Any] = {'version': NGFF_VERSION}
+    if image:
+        image_label['source'] = {'image': image}
     if spec.label_colors:
         image_label['colors'] = [
             {'label-value': value, 'rgba': list(rgba)}

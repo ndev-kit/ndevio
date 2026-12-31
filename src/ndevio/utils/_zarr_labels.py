@@ -96,16 +96,17 @@ def read_labels(
     labels = []
     for name in names:
         try:
-            labels.append(_read_label(group[name], str(name), image_dims))
+            labels.append(read_label(group[name], str(name), image_dims))
         except Exception as e:  # noqa: BLE001 - other people's files
             logger.warning('Skipping label image %r: %s', name, e)
             notes.append(LABELS_SKIPPED)
     return labels
 
 
-def _read_label(
+def read_label(
     group: zarr.Group, name: str, image_dims: Sequence[str]
 ) -> LabelImage:
+    """Open one label image.  See :func:`read_labels` for the arguments."""
     import dask.array as da
 
     attrs = _ome_attrs(group)

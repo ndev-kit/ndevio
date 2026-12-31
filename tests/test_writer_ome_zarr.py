@@ -271,6 +271,62 @@ class TestLabelsRoundTrip:
         write_layers_to_ome_zarr(str(path), [_labels(mask, 'manual')])
         assert _kinds(path) == ['labels']
 
+    def test_one_labels_layer_alone_is_an_image_label(self, tmp_path, mask):
+        """The spec's own marker, so that other tools see labels too."""
+        path = tmp_path / 'a.ome.zarr'
+        red = {None: (0.5, 0.5, 0.5, 1), 1: (1, 0, 0, 1)}
+        levels = [mask, mask[:, ::2, ::2]]
+        write_layers_to_ome_zarr(
+            str(path), [_labels(levels, 'manual', colormap=red)]
+        )
+        root = zarr.open_group(str(path), mode='r')
+        ome = root.attrs['ome']
+        assert set(root.attrs) == {'ome'}
+        assert ome['image-label']['version'] == '0.5'
+        assert 'source' not in ome['image-label']
+        assert 'omero' not in ome
+        axes = [axis['name'] for axis in ome['multiscales'][0]['axes']]
+        assert axes == ['z', 'y', 'x']
+        np.testing.assert_array_equal(root['1'][:], levels[1])
+
+        ((data, kwargs, kind),) = nImage(path).get_layer_data_tuples()
+        assert kind == 'labels'
+        assert isinstance(data, np.ndarray)  # napari can paint on it
+        np.testing.assert_array_equal(data, mask)
+        assert kwargs['name'] == 'manual :: a.ome'
+        assert kwargs['scale'] == (2.0, 0.5, 0.5)
+        assert [str(u) for u in kwargs['units']] == [UM] * 3
+        assert kwargs['colormap'][1] == pytest.approx((1, 0, 0, 1))
+
+    def test_labels_inside_an_image_open_by_their_own_path(
+        self, tmp_path, stack, mask
+    ):
+        path = tmp_path / 'a.ome.zarr'
+        write_layers_to_ome_zarr(
+            str(path), [_image(stack, 'DAPI'), _labels(mask, 'nuclei')]
+        )
+        alone = tmp_path / 'b.ome.zarr'
+        (path / 'labels' / 'nuclei').rename(alone)
+        assert _kinds(alone) == ['labels']
+
+    def test_float_label_image_opens_as_an_image(self, tmp_path, stack):
+        """napari refuses float labels."""
+        path = tmp_path / 'a.ome.zarr'
+        write_layers_to_ome_zarr(str(path), [_image(stack / 2, 'DAPI')])
+        root = zarr.open_group(str(path), mode='r+')
+        ome = {**root.attrs['ome'], 'image-label': {'version': '0.5'}}
+        root.attrs.put({'ome': ome})
+        assert _kinds(path) == ['image']
+
+    def test_several_labels_layers_alone(self, tmp_path, mask):
+        path = tmp_path / 'a.ome.zarr'
+        write_layers_to_ome_zarr(
+            str(path), [_labels(mask, 'a'), _labels(mask * 3, 'b')]
+        )
+        layers = nImage(path).get_layer_data_tuples()
+        assert [kind for _, _, kind in layers] == ['labels', 'labels']
+        assert [kw['name'][:4] for _, kw, _ in layers] == ['a ::', 'b ::']
+
     def test_caller_override_beats_the_recorded_type(self, tmp_path, mask):
         path = tmp_path / 'a.ome.zarr'
         write_layers_to_ome_zarr(str(path), [_labels(mask, 'manual')])

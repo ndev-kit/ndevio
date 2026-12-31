@@ -194,7 +194,7 @@ Label images stored inside an OME-Zarr image (its `labels` group) are also added
 
 ### Saving to OME-Zarr
 
-Save image and labels layers together from napari (choose `OME-Zarr (image and labels)`) or from Python, and `ndevio` opens them as the same layers again: names, scale, units, colors and contrast limits included. The store is OME-Zarr 0.5, with the labels inside the image.
+Save image and labels layers together from napari (choose `OME-Zarr (image and labels)`) or from Python, and `ndevio` opens them as the same layers again: names, scale, units, colors and contrast limits included. The store is OME-Zarr 0.5, with the labels inside the image. One labels layer saved alone is marked as labels in the standard way (`image-label`), so other software can tell.
 
 ```python
 from ndevio import write_layers_to_ome_zarr
