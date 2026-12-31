@@ -129,7 +129,6 @@ project-excludes = [
     "src/ndevio/_version.py",
     "src/ndevio/utils/helpers.py",
     "src/ndevio/widgets/_utilities_container.py",
-    "src/ndevio/writers/_layers.py",
     "src/ndevio/writers/_ome_tiff.py",
     "src/ndevio/writers/_ome_zarr.py",
 ]
