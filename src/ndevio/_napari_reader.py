@@ -101,7 +101,7 @@ def napari_reader_function(
         # Try to open plugin installer widget
         # If no viewer available, this will re-raise
         _open_plugin_installer(path)
-        return None
+        return [(None,)]  # type: ignore[return-value]
 
     logger.info('Bioio: Reading file with %d scenes', len(img.scenes))
 
