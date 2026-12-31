@@ -22,6 +22,7 @@ from napari.layers import Image, Labels
 
 from ndevio import nImage, write_layers_to_ome_zarr
 from ndevio.writers._layers import SaveNormalizationError
+from ndevio.writers._ome_zarr import napari_write_ome_zarr
 
 if TYPE_CHECKING:
     from napari import Viewer
@@ -690,7 +691,7 @@ class TestReplacingAStore:
         )
         message = {
             'image': '^Save under another name: .* holds several images',
-            'labels': '^From Python, save labels to one image inside: .*'
+            'labels': '^Save labels in the folder of one image: .*'
             'holds several images, such as a.ome.zarr/0',
         }[kind]
         with pytest.raises(FileExistsError, match=message):
@@ -1196,6 +1197,88 @@ class TestAddingLabels:
         )
         root: Any = zarr.open_group(str(path), mode='r')
         assert _ome(root['labels'])['labels'] == ['new']
+
+
+class TestSavingInsideAStore:
+    """A save dialog opens the folder of a store instead of choosing it."""
+
+    @pytest.mark.parametrize(
+        'folder', ['.', '0', 'labels', 'labels/old', 'labels/old/0']
+    )
+    def test_labels_are_added_to_the_image(
+        self,
+        image_store: ImageStore,
+        stack: np.ndarray,
+        mask: np.ndarray,
+        folder: str,
+    ) -> None:
+        path = image_store()
+        write_layers_to_ome_zarr(str(path), [_labels(mask, 'old')])
+        before = _hashes(path)
+        typed = path / folder / 'typed.ome.zarr'
+
+        written = napari_write_ome_zarr(
+            str(typed), [_labels(mask * 3, 'nuclei')]
+        )
+
+        assert written == [str(path)]
+        assert not typed.exists()
+        assert _hashes(path) == before
+        yaozarrs.validate_zarr_store(str(path))
+        _, old, new = nImage(path).get_layer_data_tuples()
+        np.testing.assert_array_equal(np.asarray(old[0]), mask)
+        np.testing.assert_array_equal(np.asarray(new[0]), mask * 3)
+        assert new[1]['name'].startswith('nuclei')
+
+    def test_one_image_of_several(
+        self,
+        image_store: ImageStore,
+        mask: np.ndarray,
+    ) -> None:
+        path = image_store(name='several.zarr/0')
+        root = path.parent
+        zarr_format = zarr.open_group(str(path)).metadata.zarr_format
+        zarr.open_group(
+            str(root),
+            mode='a',
+            zarr_format=zarr_format,
+            attributes={'bioformats2raw.layout': 3},
+        )
+        layer = _labels(mask, 'nuclei')
+
+        with pytest.raises(FileExistsError, match='^Save labels in the fold'):
+            napari_write_ome_zarr(str(root / 'x.ome.zarr'), [layer])
+        assert not (root / 'x.ome.zarr').exists()
+
+        written = napari_write_ome_zarr(str(path / 'x.ome.zarr'), [layer])
+        assert written == [str(path)]
+        assert (path / 'labels' / 'nuclei').is_dir()
+
+    def test_images_are_refused(
+        self,
+        image_store: ImageStore,
+        stack: np.ndarray,
+        mask: np.ndarray,
+    ) -> None:
+        path = image_store()
+        before = _all_files(path)
+        layers = [_image(stack, 'DAPI'), _labels(mask, 'nuclei')]
+        with pytest.raises(FileExistsError, match='^Save only the labels'):
+            napari_write_ome_zarr(str(path / 'x.ome.zarr'), layers)
+        assert _all_files(path) == before
+
+    def test_labels_are_refused_without_an_image(
+        self,
+        tmp_path: Path,
+        mask: np.ndarray,
+    ) -> None:
+        path = tmp_path / 'a.ome.zarr'
+        layer = _labels(mask, 'nuclei')
+        write_layers_to_ome_zarr(str(path), [layer])
+        before = _all_files(path)
+        with pytest.raises(FileExistsError, match='^Save it in another fold'):
+            napari_write_ome_zarr(str(path / 'x.ome.zarr'), [layer])
+        assert _all_files(path) == before
 
 
 class TestAxes:

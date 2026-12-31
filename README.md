@@ -214,7 +214,7 @@ write_layers_to_ome_zarr("cells.ome.zarr", [layer.as_layer_data_tuple() for laye
 
 Saving from napari never replaces an existing store: save under another name. From Python, `overwrite=True` replaces the whole store, so a layer that you don't save again is gone. A store with several images (bioformats2raw or a plate) is never replaced. A store that a layer still loads its data from, such as a multiscale image you opened, is never replaced: save under another name. An image over 2048 pixels wide or high that has a single resolution also gets smaller ones, so that it shows quickly when zoomed out. RGB layers are saved as red, green and blue channels, and only `scale` is saved, not `translate`, `rotate`, `shear` or `affine`.
 
-To add labels to an image that is already saved, save only the labels layers to its path (OME-Zarr 0.4 or 0.5). The image and the other labels stay as they are. The new labels must have the image's axes, shape and scale. If the store already has labels of that name, rename the layer, or pass `overwrite=True` from Python to replace them.
+To add labels to an image that is already saved, save only the labels layers to its path (OME-Zarr 0.4 or 0.5). In napari's save dialog, choosing an existing store opens its folder: save from in there, under any name, and the labels are added to the store under their layer names. For a store with several images, do that in the folder of one image, such as `0`. The image and the other labels stay as they are. The new labels must have the image's axes, shape and scale. If the store already has labels of that name, rename the layer, or pass `overwrite=True` from Python to replace them.
 
 ### Saving to OME-TIFF
 

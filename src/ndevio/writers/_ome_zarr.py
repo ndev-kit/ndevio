@@ -139,7 +139,7 @@ def write_layers_to_ome_zarr(
             raise FileExistsError(f'{path} exists and is not a Zarr store.')
         if _holds_several_images(target):
             raise FileExistsError(
-                f'From Python, save labels to one image inside: {path} holds '
+                f'Save labels in the folder of one image: {path} holds '
                 f'several images, such as {target.name}/0, or '
                 f'{target.name}/A/1/0 in a plate.'
                 if only_labels
@@ -173,8 +173,32 @@ def napari_write_ome_zarr(
 
     A store is a folder, so a save dialog may not ask before it is replaced,
     and it can hold images and labels that aren't in the viewer.
+
+    The dialog can't pick a store that exists: it opens the folder.  Labels
+    saved from in there are added to that store, whatever name was typed.
     """
-    return write_layers_to_ome_zarr(path, layer_data)
+    only_labels = all(kind == 'labels' for _, _, kind in layer_data)
+    store = _store_to_save_to(local_path(path, 'OME-Zarr'), only_labels)
+    return write_layers_to_ome_zarr(str(store), layer_data)
+
+
+def _store_to_save_to(path: Path, only_labels: bool) -> Path:
+    """*path*, or the image that a new *path* is somewhere inside."""
+    if _is_zarr(path):
+        return path
+    around = [p for p in path.absolute().parents if _is_zarr(p)]
+    if not around:
+        return path
+    if only_labels:
+        for store in around:
+            if _holds_an_image(store) or _holds_several_images(store):
+                return store
+    advice = (
+        'Save it in another folder'
+        if only_labels
+        else 'Save only the labels to add them, or use another folder'
+    )
+    raise FileExistsError(f'{advice}: {path} is inside {around[-1]}.')
 
 
 # --- the store ------------------------------------------------------------
