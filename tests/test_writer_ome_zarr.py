@@ -190,8 +190,8 @@ class TestImageRoundTrip:
         )
         img = nImage(path)
         assert list(img.channel_names) == ['DAPI', 'GFP']
-        assert img.layer_scale == (2.0, 0.5, 0.5)
-        assert [str(u) for u in img.layer_units] == [UM] * 3
+        assert img.layer_attrs.scale == (2.0, 0.5, 0.5)
+        assert [str(u) for u in img.layer_attrs.units] == [UM] * 3
         layers = img.get_layer_data_tuples()
         np.testing.assert_array_equal(_level0(layers[0][0]), stack)
         np.testing.assert_array_equal(_level0(layers[1][0]), other)
@@ -294,8 +294,8 @@ class TestImageRoundTrip:
             ],
         )
         img = nImage(path)
-        assert img.layer_axis_labels == ('Z', 'Y', 'X')
-        assert img.layer_units == (None, None, None)
+        assert img.layer_attrs.axis_labels == ('Z', 'Y', 'X')
+        assert img.layer_attrs.units == (None, None, None)
 
 
 class TestLabelsRoundTrip:
@@ -1301,8 +1301,8 @@ class TestAxes:
         axes = ome['multiscales'][0]['axes']
         assert [ax['name'] for ax in axes] == ['t', 'c', 'y', 'x']
         img = nImage(path)
-        assert img.layer_axis_labels == ('T', 'Y', 'X')
-        assert img.layer_scale == (3.0, 0.5, 0.5)
+        assert img.layer_attrs.axis_labels == ('T', 'Y', 'X')
+        assert img.layer_attrs.scale == (3.0, 0.5, 0.5)
         layers = img.get_layer_data_tuples()
         np.testing.assert_array_equal(_level0(layers[0][0]), stack)
         np.testing.assert_array_equal(_level0(layers[1][0]), other)
@@ -1314,7 +1314,7 @@ class TestAxes:
         write_layers_to_ome_zarr(
             str(path), [_image(stack, 'a', axis_labels=('-3', 'y', 'x'))]
         )
-        assert nImage(path).layer_axis_labels == ('Z', 'Y', 'X')
+        assert nImage(path).layer_attrs.axis_labels == ('Z', 'Y', 'X')
 
     @pytest.mark.parametrize(
         'names',

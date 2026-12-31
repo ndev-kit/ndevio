@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -95,7 +96,7 @@ def test_nImage_remote_zarr(
     assert img._is_remote
     # original shape is (1, 2, 1, 16, 16) but layer_data is squeezed
     assert img.reference_xarray.shape == (2, 16, 16)
-    assert img.layer_scale == (0.5, 0.5)
+    assert img.layer_attrs.scale == (0.5, 0.5)
 
 
 def test_nImage_remote_zarr_v01v02_format(
@@ -116,8 +117,8 @@ def test_nImage_remote_zarr_v01v02_format(
     assert 'OME-Zarr compatibility warning' in caplog.text
     # should catch a key error due to old format
     # but still quietly create a scale with no units
-    assert img.layer_scale == (1.0, 1.0)
-    assert img.layer_units == (None, None)
+    assert img.layer_attrs.scale == (1.0, 1.0)
+    assert img.layer_attrs.units == (None, None)
 
 
 def test_nimage_remote_v03_zarr(
@@ -130,7 +131,7 @@ def test_nimage_remote_v03_zarr(
     img = nImage(remote_zarr)
     assert img.path == remote_zarr
     assert img._is_remote
-    assert img.layer_axis_labels == ('Y', 'X')
+    assert img.layer_attrs.axis_labels == ('Y', 'X')
     assert len(img.get_layer_data_tuples()) == 2
 
 
@@ -353,22 +354,23 @@ class TestLayerMetadataProperties:
         # cells3d2ch is (T=1, C=2, Z=60, Y=66, X=85): squeeze drops T,
         # C is excluded from the exposed axis labels.
         img = nImage(resources_dir / CELLS3D2CH_OME_TIFF)
-        assert img.layer_axis_labels == ('Z', 'Y', 'X')
+        assert img.layer_attrs.axis_labels == ('Z', 'Y', 'X')
 
     def test_layer_scale_and_units_aligned_with_axis_labels(
         self, resources_dir: Path
     ) -> None:
         img = nImage(resources_dir / CELLS3D2CH_OME_TIFF)
-        labels = img.layer_axis_labels
-        assert len(img.layer_scale) == len(labels)
-        assert len(img.layer_units) == len(labels)
+        labels = img.layer_attrs.axis_labels
+        assert len(img.layer_attrs.scale) == len(labels)
+        assert len(img.layer_attrs.units) == len(labels)
 
     def test_layer_metadata_contains_bioimage_and_raw(
         self, resources_dir: Path
     ) -> None:
         img = nImage(resources_dir / CELLS3D2CH_OME_TIFF)
-        meta = img.layer_metadata
-        assert meta['bioimage'] is img
+        meta = img.layer_attrs.metadata
+        assert meta['nimage'] is img
+        assert meta['bioimage'] is img  # the old key
         assert 'raw_image_metadata' in meta
         assert 'ome_metadata' in meta
 
@@ -377,10 +379,10 @@ class TestLayerMetadataProperties:
     ) -> None:
         img = nImage(resources_dir / CELLS3D2CH_OME_TIFF)
         _, meta, _ = img.get_layer_data_tuples()[0]
-        assert meta['scale'] == img.layer_scale
-        assert meta['axis_labels'] == img.layer_axis_labels
-        assert meta['units'] == img.layer_units
-        assert meta['metadata'] is img.layer_metadata
+        assert meta['scale'] == img.layer_attrs.scale
+        assert meta['axis_labels'] == img.layer_attrs.axis_labels
+        assert meta['units'] == img.layer_attrs.units
+        assert meta['metadata'] is img.layer_attrs.metadata
 
 
 # =============================================================================
@@ -695,19 +697,19 @@ def test_set_scene_invalidates_cached_layer_data(resources_dir: Path) -> None:
     img.get_layer_data_tuples()
     assert img._reference_xarray is not None
     assert img._layer_data is not None
-    assert img._layer_metadata is not None
+    assert img._layer_attrs is not None
 
     img.set_scene(1)
 
     # Caches must be invalidated so the next access reloads the new scene
     assert img._reference_xarray is None
     assert img._layer_data is None
-    assert img._layer_metadata is None
+    assert img._layer_attrs is None
 
     # And data reloads lazily for the new scene
     assert img.reference_xarray is not None
-    assert img.layer_scale is not None
-    assert img._layer_metadata is not None
+    assert img.layer_attrs.scale is not None
+    assert img._layer_attrs is not None
 
 
 class TestNonPathImageHandling:
@@ -1026,7 +1028,7 @@ class TestSamplesDim:
 
         img = nImage(path)
         assert img.is_rgb
-        assert img.layer_axis_labels == ('-3', 'Y', 'X')
+        assert img.layer_attrs.axis_labels == ('-3', 'Y', 'X')
 
         (layer,) = self._layers(path)
         assert layer.rgb
@@ -1078,7 +1080,7 @@ class TestSamplesDim:
         img = nImage(path)
         assert 'S' in img.dims.order
         assert not img.is_rgb
-        assert img.layer_axis_labels == ('-3', 'Y', 'X')
+        assert img.layer_attrs.axis_labels == ('-3', 'Y', 'X')
         assert len(img.layer_names) == 3
 
         layers = self._layers(path)
@@ -1120,3 +1122,21 @@ class TestImageHelpers:
         OmeTiffWriter.save(np.zeros((2, 2)), path, image_name='test_image')
         img = nImage(path)
         assert img.create_id_string('test_id') == 'test_id__0__test_image'
+
+
+@pytest.mark.parametrize('name', ['scale', 'units', 'axis_labels', 'metadata'])
+def test_old_layer_properties_warn(name: str) -> None:
+    img = nImage(np.zeros((4, 4)))
+    with pytest.warns(
+        FutureWarning,
+        match=rf'as early as 2027-Q2. Please use nImage\.layer_attrs\.{name} ',
+    ) as record:
+        old = getattr(img, f'layer_{name}')
+    assert old is getattr(img.layer_attrs, name)
+    assert record[0].filename == __file__
+
+
+def test_making_layers_uses_no_deprecated_properties() -> None:
+    with warnings.catch_warnings():
+        warnings.filterwarnings('error', message='nImage.layer_')
+        assert nImage(np.zeros((2, 4, 4))).get_layer_data_tuples()

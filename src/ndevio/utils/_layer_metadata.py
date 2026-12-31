@@ -4,7 +4,7 @@ This module owns the OME-Zarr spec-version quirks and fallback behaviour that
 previously lived scattered across ``nImage``'s ``layer_*`` properties.  Its
 interface is deliberately small: given a ``BioImage`` (or any other
 :class:`HasMetadata`) plus the squeezed dimension names, it returns a fully-resolved
-:class:`LayerMetadata`.
+:class:`LayerAttrs`.
 
 Tests pass a lightweight stand-in for ``BioImage`` — no real files or BioImage
 instances required.
@@ -56,7 +56,7 @@ class HasMetadata(Protocol):
 
 
 @dataclass(frozen=True)
-class LayerMetadata:
+class LayerAttrs:
     """Resolved physical metadata for a napari layer.
 
     The tuples are aligned 1:1 with the (squeezed) layer data dimensions —
@@ -70,9 +70,9 @@ class LayerMetadata:
     metadata: dict[str, Any]
 
 
-def build_layer_metadata(
+def build_layer_attrs(
     image: HasMetadata, dims: Iterable[Hashable], *, rgb: bool = False
-) -> LayerMetadata:
+) -> LayerAttrs:
     """Resolve napari layer metadata from a BioImage.
 
     Parameters
@@ -92,7 +92,7 @@ def build_layer_metadata(
 
     Returns
     -------
-    LayerMetadata
+    LayerAttrs
         Axis labels, scale, units, and the layer metadata dict.  Physical
         metadata that cannot be read falls back to ``scale=1.0`` / ``units=None``
         rather than raising.
@@ -111,7 +111,7 @@ def build_layer_metadata(
     for i, axis in enumerate(axes):
         if units[i] is None and axis in stated:
             scale[i], units[i] = stated[axis]
-    return LayerMetadata(
+    return LayerAttrs(
         axis_labels=axis_labels,
         scale=tuple(scale),
         units=tuple(units),
@@ -172,6 +172,9 @@ def _resolve_units(
 def _resolve_metadata(image: HasMetadata) -> dict[str, Any]:
     """Build the layer metadata dict, tolerating unparseable OME metadata."""
     meta: dict[str, Any] = {
+        'nimage': image,
+        # The old key, for the same object.  It can't warn, because napari
+        # copies this into a plain dict.  Remove it in 2027-Q2.
         'bioimage': image,
         'raw_image_metadata': image.metadata,
     }
@@ -192,4 +195,4 @@ def _resolve_metadata(image: HasMetadata) -> dict[str, Any]:
     return meta
 
 
-__all__ = ['LayerMetadata', 'build_layer_metadata']
+__all__ = ['LayerAttrs', 'build_layer_attrs']

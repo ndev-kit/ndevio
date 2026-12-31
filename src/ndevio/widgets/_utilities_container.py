@@ -748,7 +748,7 @@ class UtilitiesContainer(ScrollableContainer[Widget]):
         """Append the scene to the save name."""
         if self._viewer.layers.selection.active is not None:
             try:
-                img = self._viewer.layers.selection.active.metadata['bioimage']
+                img = self._viewer.layers.selection.active.metadata['nimage']
                 scene = re.sub(r'[^\w\s]', '-', img.current_scene)
                 self._save_name.value = f'{self._save_name.value}_{scene}'
             except (AttributeError, KeyError):
@@ -777,7 +777,7 @@ class UtilitiesContainer(ScrollableContainer[Widget]):
             )
             return
         try:
-            img = selected_layer.metadata['bioimage']
+            img = selected_layer.metadata['nimage']
             self._update_metadata_from_Image(img)
         except KeyError:
             scale = selected_layer.scale
