@@ -79,6 +79,8 @@ Simply drag and drop image files into napari. `ndevio` handles the rest! To lear
 
 When opening multi-scene files (e.g., multi-position acquisitions, mosaics), a **Scene Widget** appears in the viewer, allowing you to select which scene to display. Configure default behavior via the Settings widget.
 
+OME-Zarr stores written by bioformats2raw, such as many in the [IDR](https://idr.github.io/ome-ngff-samples/), hold several images in one folder (`0/`, `1/`, ...). Each image is a scene. You can also open one image by its path, like `cells.zarr/0`. Plates (HCS) are not supported, but their images can be opened by path, like `plate.zarr/A/1/0`.
+
 #### Bioio Reader Plugin Installation Widget
 
 If you open a file that requires a bioio reader not currently installed, ndevio will display a **BioIO Plugin Installation widget** in napari suggesting the appropriate plugin to install.
