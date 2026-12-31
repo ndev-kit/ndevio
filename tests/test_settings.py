@@ -11,13 +11,20 @@ ndevio's user-configurable settings are declared in ``napari.yaml`` under
   end-to-end (napari >= 0.9.0, skipped on older ones).
 """
 
+from __future__ import annotations
+
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from napari import settings as napari_settings
 
 from ndevio._settings import NdevioSettings, get_ndevio_settings
+
+if TYPE_CHECKING:
+    from npe2 import PluginManifest
+    from npe2._pytest_plugin import TestPluginManager
 
 MANIFEST = Path(__file__).parent.parent / 'src' / 'ndevio' / 'napari.yaml'
 
@@ -28,14 +35,16 @@ needs_plugin_settings = pytest.mark.skipif(
 
 
 @pytest.fixture
-def manifest():
+def manifest() -> PluginManifest:
     """Parse the ndevio npe2 manifest once per test."""
     from npe2 import PluginManifest
 
     return PluginManifest.from_file(MANIFEST)
 
 
-def test_manifest_declares_configuration_categories(manifest):
+def test_manifest_declares_configuration_categories(
+    manifest: PluginManifest,
+) -> None:
     """The manifest contributes reader / export categories."""
     configs = manifest.contributions.configurations
     assert list(configs) == ['reader', 'export']
@@ -61,7 +70,7 @@ def test_manifest_declares_configuration_categories(manifest):
     }
 
 
-def test_manifest_reader_property_defaults(manifest):
+def test_manifest_reader_property_defaults(manifest: PluginManifest) -> None:
     """Reader properties carry the same defaults as the old ndev-settings."""
     reader = manifest.contributions.configurations['reader']
     props = reader.properties
@@ -79,7 +88,7 @@ def test_manifest_reader_property_defaults(manifest):
     assert props['max_in_mem_gb'].maximum == 128.0
 
 
-def test_manifest_export_property_defaults(manifest):
+def test_manifest_export_property_defaults(manifest: PluginManifest) -> None:
     """Export properties carry the same defaults as the old ndev-settings."""
     export = manifest.contributions.configurations['export']
     props = export.properties
@@ -92,14 +101,16 @@ def test_manifest_export_property_defaults(manifest):
     assert props['canvas_height'].default == 1024
 
 
-def test_manifest_has_no_dynamic_preferred_reader(manifest):
+def test_manifest_has_no_dynamic_preferred_reader(
+    manifest: PluginManifest,
+) -> None:
     """The dynamic 'preferred_reader' setting is not representable and dropped."""
     for config in manifest.contributions.configurations.values():
         for key in config.properties:
             assert 'preferred' not in key.lower()
 
 
-def test_fallback_defaults_shape():
+def test_fallback_defaults_shape() -> None:
     """The fallback defaults mirror the manifest defaults."""
     from ndevio._settings import _DEFAULTS
 
@@ -114,7 +125,9 @@ def test_fallback_defaults_shape():
     assert _DEFAULTS.export.canvas_height == 1024
 
 
-def test_get_ndevio_settings_uses_napari(monkeypatch):
+def test_get_ndevio_settings_uses_napari(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """When napari provides plugin settings, they are returned as-is."""
     import napari.settings as napari_settings
 
@@ -131,7 +144,9 @@ def test_get_ndevio_settings_uses_napari(monkeypatch):
     assert get_ndevio_settings() is mock
 
 
-def test_get_ndevio_settings_falls_back_when_feature_missing(monkeypatch):
+def test_get_ndevio_settings_falls_back_when_feature_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Older napari without get_plugin_settings -> defaults."""
     import napari.settings as napari_settings
 
@@ -143,7 +158,9 @@ def test_get_ndevio_settings_falls_back_when_feature_missing(monkeypatch):
 
 
 @needs_plugin_settings
-def test_plugin_settings_fixture_end_to_end(plugin_settings, npe2pm):
+def test_plugin_settings_fixture_end_to_end(
+    plugin_settings: None, npe2pm: TestPluginManager
+) -> None:
     """End-to-end via napari's `plugin_settings` fixture + the real manifest.
 
     Requires napari >= 0.9.0, which ships the `plugin_settings` pytest
@@ -151,10 +168,10 @@ def test_plugin_settings_fixture_end_to_end(plugin_settings, npe2pm):
     """
     # register ndevio's *real* manifest, loaded from its file, scoped to this
     # test by the npe2pm fixture
-    with npe2pm.tmp_plugin(manifest=MANIFEST):
+    with npe2pm.tmp_plugin(manifest=str(MANIFEST)):
         from napari.settings import get_plugin_settings
 
-        settings = get_plugin_settings('ndevio')
+        settings: Any = get_plugin_settings('ndevio')
 
         assert settings.reader.suggest_reader_plugins is True
         assert settings.reader.scene_handling == 'Open Scene Widget'
@@ -176,7 +193,9 @@ def test_plugin_settings_fixture_end_to_end(plugin_settings, npe2pm):
 
 
 @needs_plugin_settings
-def test_plugin_settings_from_installed_package(plugin_settings, npe2pm):
+def test_plugin_settings_from_installed_package(
+    plugin_settings: None, npe2pm: TestPluginManager
+) -> None:
     """Same end-to-end, but register ndevio from its installed distribution.
 
     ``npe2pm.tmp_plugin(package='ndevio')`` loads the manifest via
@@ -186,7 +205,7 @@ def test_plugin_settings_from_installed_package(plugin_settings, npe2pm):
     with npe2pm.tmp_plugin(package='ndevio'):
         from napari.settings import get_plugin_settings
 
-        settings = get_plugin_settings('ndevio')
+        settings: Any = get_plugin_settings('ndevio')
         assert settings.reader.max_in_mem_gb == 8.0
 
         settings.reader.max_in_mem_gb = 4.0
