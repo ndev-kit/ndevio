@@ -734,7 +734,7 @@ class TestReplacingAStore:
         assert (path / 'notes.txt').read_text() == 'keep me'
 
     def test_remote_destinations_are_refused(self, stack):
-        with pytest.raises(ValueError, match='local'):
+        with pytest.raises(SaveNormalizationError, match='local'):
             write_layers_to_ome_zarr(
                 's3://bucket/a.ome.zarr', [_image(stack, 'DAPI')]
             )

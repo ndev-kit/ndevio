@@ -41,7 +41,11 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from ._layers import LayerSaveSpec, normalize_layer_data
+from ._layers import (
+    LayerSaveSpec,
+    SaveNormalizationError,
+    normalize_layer_data,
+)
 
 if TYPE_CHECKING:
     import dask.array as da
@@ -94,7 +98,9 @@ def write_layers_to_ome_zarr(
     """
     specs = normalize_layer_data(layer_data)
     if re.match(r'^[a-z0-9]+://', str(path)):
-        raise ValueError(f'OME-Zarr is only written to a local path: {path}')
+        raise SaveNormalizationError(
+            f'Save to a local folder: OME-Zarr is not written to {path}.'
+        )
     target = Path(path)
     is_empty_folder = target.is_dir() and not any(target.iterdir())
     if target.exists() and not is_empty_folder:
