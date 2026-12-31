@@ -351,6 +351,40 @@ class nImage(BioImage):
         )
 
     @property
+    def channel_names(self) -> list[str]:
+        """The channel names, as plain strings (bioio can give numpy ones)."""
+        # pyrefly: ignore[unnecessary-type-conversion]
+        return [str(name) for name in super().channel_names]
+
+    @property
+    def squeezed_dims(self) -> str:
+        """The dimensions longer than 1, without channels and samples.
+
+        Examples
+        --------
+        >>> nImage("zstack.tiff").squeezed_dims  # T=1, C=2, Z=5, Y=10, X=10
+        'ZYX'
+
+        """
+        return ''.join(
+            dim
+            for dim, size in self.dims.items()
+            if size > 1 and dim not in ('C', SAMPLES_DIM)
+        )
+
+    @property
+    def _scene_name(self) -> str:
+        """The current scene's name in the OME metadata, or bioio's name.
+
+        For an OME-TIFF bioio gives the ID, such as ``Image:0``.
+        """
+        ome = self._resolved_metadata.metadata.get('ome_metadata')
+        images = getattr(ome, 'images', ())
+        i = self.current_scene_index
+        name = images[i].name if i < len(images) else None
+        return self.current_scene if name is None else name
+
+    @property
     def path_stem(self) -> str:
         """Filename stem derived from path or URI, used in layer names.
 
@@ -574,6 +608,29 @@ class nImage(BioImage):
             self.current_scene_index,
             self.dims.C,
         )
+
+    def create_id_string(self, identifier: str) -> str:
+        """
+        Create an ID string for the current scene, to name saved files.
+
+        Parameters
+        ----------
+        identifier : str
+            The start of the ID, usually the file's stem.
+
+        Returns
+        -------
+        str
+            ``'{identifier}__{scene_idx}__{scene_name}'``, with the scene's
+            name from the OME metadata if it has one.
+
+        Examples
+        --------
+        >>> img.create_id_string('test')
+        'test__0__Image:0'
+
+        """
+        return f'{identifier}__{self.current_scene_index}__{self._scene_name}'
 
     def get_layer_data_tuples(
         self,

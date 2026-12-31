@@ -1,10 +1,9 @@
 """
 Helper functions for file handling and image processing.
 
-Note
-----
-This is a legacy module that will be refactored in the future.
-It should not be considered stable API.
+.. deprecated:: 0.11
+    This module may be removed as early as 2027-Q2. Each function's warning
+    says what to use instead.
 
 Functions
 ---------
@@ -20,6 +19,8 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+from .._deprecation import warn_deprecated
 
 if TYPE_CHECKING:
     from bioio import BioImage
@@ -60,6 +61,12 @@ def get_directory_and_files(
         A tuple containing the directory path and a list of file paths.
 
     """
+    warn_deprecated(
+        'ndevio.helpers.get_directory_and_files',
+        'nbatch.discover_files, with patterns such as "*.tif",',
+        since='0.11',
+        window='2027-Q2',
+    )
     if pattern is None:
         pattern = [
             'tif',
@@ -118,6 +125,12 @@ def get_channel_names(img: nImage | BioImage) -> list[str]:
         The channel names.
 
     """
+    warn_deprecated(
+        'ndevio.helpers.get_channel_names',
+        'nImage.channel_names',
+        since='0.11',
+        window='2027-Q2',
+    )
     if 'S' in img.dims.order:
         return ['red', 'green', 'blue']
     # Ensure we have plain Python strings, not numpy string types
@@ -145,6 +158,12 @@ def get_squeezed_dim_order(
         A string containing the squeezed dimensions.
 
     """
+    warn_deprecated(
+        'ndevio.helpers.get_squeezed_dim_order',
+        'nImage.squeezed_dims',
+        since='0.11',
+        window='2027-Q2',
+    )
     if isinstance(skip_dims, str):
         skip_dims = (skip_dims,)
     return ''.join(
@@ -174,6 +193,12 @@ def create_id_string(img: nImage | BioImage, identifier: str) -> str:
     'test__0__Scene:0'
 
     """
+    warn_deprecated(
+        'ndevio.helpers.create_id_string',
+        'nImage.create_id_string',
+        since='0.11',
+        window='2027-Q2',
+    )
     scene_idx = img.current_scene_index
     # Use ome_metadata.name because this gets saved with OmeTiffWriter
     try:
@@ -206,6 +231,11 @@ def check_for_missing_files(
         List of tuples containing (file_name, directory_name) for missing files.
 
     """
+    warn_deprecated(
+        'ndevio.helpers.check_for_missing_files',
+        since='0.11',
+        window='2027-Q2',
+    )
     missing_files = []
     for file in files:
         for directory in directories:
@@ -248,6 +278,11 @@ def elide_string(
         If location is not 'start', 'middle', or 'end'.
 
     """
+    warn_deprecated(
+        'ndevio.helpers.elide_string',
+        since='0.11',
+        window='2027-Q2',
+    )
     # If the string is already shorter than the max length, return it
     if len(input_string) <= max_length:
         return input_string
