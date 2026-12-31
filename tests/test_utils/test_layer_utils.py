@@ -6,7 +6,7 @@ from __future__ import annotations
 class TestBuildLayerTuple:
     """Tests for build_layer_tuple function."""
 
-    def test_basic_structure(self):
+    def test_basic_structure(self) -> None:
         """Test basic layer tuple structure."""
         import numpy as np
 
@@ -31,7 +31,7 @@ class TestBuildLayerTuple:
         assert result[1]['units'] == (None, None)
         assert result[1]['metadata'] == {'key': 'value'}
 
-    def test_includes_units_when_provided(self):
+    def test_includes_units_when_provided(self) -> None:
         """Test that units are included in metadata."""
         import numpy as np
 
@@ -50,7 +50,7 @@ class TestBuildLayerTuple:
 
         assert result[1]['units'] == ('µm', 'µm')
 
-    def test_rgb_flag_set(self):
+    def test_rgb_flag_set(self) -> None:
         """Test that RGB flag is set correctly."""
         import numpy as np
 
@@ -73,7 +73,7 @@ class TestBuildLayerTuple:
             'colormap' not in result[1]
         )  # RGB images shouldn't have colormap
 
-    def test_image_gets_colormap(self):
+    def test_image_gets_colormap(self) -> None:
         """Test that non-RGB images get colormap."""
         import numpy as np
 
@@ -93,7 +93,7 @@ class TestBuildLayerTuple:
         assert 'colormap' in result[1]
         assert 'blending' in result[1]
 
-    def test_labels_no_colormap(self):
+    def test_labels_no_colormap(self) -> None:
         """Test that labels don't get colormap."""
         import numpy as np
 
@@ -112,7 +112,7 @@ class TestBuildLayerTuple:
 
         assert 'colormap' not in result[1]
 
-    def test_extra_kwargs_override(self):
+    def test_extra_kwargs_override(self) -> None:
         """Test that extra_kwargs override defaults."""
         import numpy as np
 
