@@ -389,7 +389,7 @@ class TestLabelsRoundTrip:
         assert kind == 'labels'
         assert isinstance(data, np.ndarray)  # napari can paint on it
         np.testing.assert_array_equal(data, mask)
-        assert kwargs['name'] == 'manual :: a.ome'
+        assert kwargs['name'] == 'manual :: a'
         assert kwargs['scale'] == (2.0, 0.5, 0.5)
         assert [str(u) for u in kwargs['units']] == [UM] * 3
         assert kwargs['colormap'][1] == pytest.approx((1, 0, 0, 1))

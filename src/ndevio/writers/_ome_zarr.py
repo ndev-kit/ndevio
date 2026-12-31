@@ -47,6 +47,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 
+from ..utils._layer_utils import file_stem
 from ..utils._zarr_groups import ome_attrs, subgroup
 from ..utils._zarr_labels import open_multiscale
 from ._layers import (
@@ -184,7 +185,7 @@ def _write_and_replace(path: Path, specs: list[LayerSaveSpec]) -> None:
     """Write next to *path*, then swap the finished store in."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with _staging(path) as (new, old):
-        _write_specs(str(new), specs, image_name=path.stem)
+        _write_specs(str(new), specs, image_name=file_stem(path))
         _swap_in([_Move(new, path, old)])
 
 
