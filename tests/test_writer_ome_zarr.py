@@ -1267,3 +1267,114 @@ def test_levels_are_kept_and_labels_line_up(tmp_path):
         saved = root[f'labels/x/{i}'][:]
         centers = (np.arange(cols) + 0.5) * 1303 / cols - 0.5
         assert abs(saved - centers).max() <= 0.5
+
+
+class TestSmallerLevels:
+    """A large image with one level is saved with smaller ones."""
+
+    @staticmethod
+    def _shapes(path):
+        root = zarr.open_group(str(path), mode='r')
+        return [root[key].shape for key in sorted(root.array_keys())]
+
+    @pytest.mark.parametrize(
+        ('shape', 'expected'),
+        [
+            ((2048, 2048), [(2048, 2048)]),
+            ((2049, 100), [(2049, 100), (1024, 50)]),
+            ((101, 4200), [(101, 4200), (50, 2100), (25, 1050), (12, 525)]),
+            ((1, 3000), [(1, 3000)]),
+            (
+                (3, 2, 30, 2050),
+                [(3, 2, 30, 2050), (3, 2, 15, 1025), (3, 2, 7, 512)],
+            ),
+        ],
+    )
+    def test_only_y_and_x_of_large_images(self, tmp_path, shape, expected):
+        path = tmp_path / 'a.ome.zarr'
+        data = np.zeros(shape, dtype='uint8')
+        write_layers_to_ome_zarr(str(path), [(data, {'name': 'a'}, 'image')])
+
+        c = 1 if len(shape) == 4 else 0
+        saved = [(*s[:c], *s[c + 1 :]) for s in self._shapes(path)]
+        assert saved == expected
+
+    @pytest.mark.parametrize('dtype', ['uint8', 'uint16', 'int32', 'float32'])
+    def test_pixels_are_averaged(self, tmp_path, dtype):
+        """Also with an odd size and chunks that don't line up."""
+        data = np.random.default_rng(0).integers(0, 255, (2051, 65))
+        data = data.astype(dtype)
+        path = tmp_path / 'a.ome.zarr'
+        lazy = da.from_array(data, chunks=(333, 21))
+        write_layers_to_ome_zarr(str(path), [(lazy, {'name': 'a'}, 'image')])
+
+        blocks = data[:2050, :64].reshape(1025, 2, 32, 2).mean(axis=(1, 3))
+        if dtype != 'float32':
+            blocks = np.rint(blocks)
+        saved = zarr.open_group(str(path), mode='r')['1'][0]
+        assert saved.dtype == dtype
+        np.testing.assert_array_equal(saved, blocks.astype(dtype))
+
+    def test_levels_say_where_their_pixels_are(self, tmp_path):
+        """Averaging moves the centers, so without it a spot moves too."""
+        image = np.zeros((4096, 64), dtype='float32')
+        image[2000:2008] = 1  # centered on 2003.5
+        labels = (image > 0).astype('uint8')
+        path = tmp_path / 'a.ome.zarr'
+        scale = {'scale': (0.5, 0.5)}
+        write_layers_to_ome_zarr(
+            str(path),
+            [
+                (image, {'name': 'a', **scale}, 'image'),
+                (labels, {'name': 'x', **scale}, 'labels'),
+            ],
+        )
+
+        yaozarrs.validate_zarr_store(str(path))
+        root = zarr.open_group(str(path), mode='r')
+        for group in (root, root['labels/x']):
+            (multiscale,) = group.attrs['ome']['multiscales']
+            assert len(multiscale['datasets']) == 3
+            for dataset in multiscale['datasets']:
+                level = group[dataset['path']][:]
+                rows = np.nonzero(level)[-2]
+                at = rows.mean()
+                for step in dataset['coordinateTransformations']:
+                    if step['type'] == 'scale':
+                        at = at * step['scale'][-2]
+                    else:
+                        at = at + step['translation'][-2]
+                assert at == 2003.5 * 0.5
+        for _, kwargs, _ in nImage(path).get_layer_data_tuples():
+            assert kwargs['scale'] == (0.5, 0.5)
+
+    def test_labels_get_no_new_values_and_stay_paintable(self, tmp_path):
+        image = np.zeros((2100, 60), dtype='uint16')
+        labels = np.zeros((2100, 60), dtype='int32')
+        labels[:, 30:] = 70000
+        path = tmp_path / 'a.ome.zarr'
+        write_layers_to_ome_zarr(
+            str(path),
+            [
+                (image, {'name': 'a'}, 'image'),
+                (labels, {'name': 'x'}, 'labels'),
+            ],
+        )
+
+        group = zarr.open_group(str(path), mode='r')['labels/x']
+        assert sorted(group.array_keys()) == ['0', '1', '2']
+        for key in ('1', '2'):
+            assert set(np.unique(group[key][:])) == {0, 70000}
+        opened, reopened = nImage(path).get_layer_data_tuples()
+        assert len(opened[0]) == 3
+        assert isinstance(reopened[0], np.ndarray)
+        np.testing.assert_array_equal(reopened[0], labels)
+
+    def test_labels_alone_keep_one_level(self, tmp_path):
+        """With more, napari couldn't paint on them."""
+        path = tmp_path / 'a.ome.zarr'
+        labels = np.ones((2100, 60), dtype='int32')
+        write_layers_to_ome_zarr(
+            str(path), [(labels, {'name': 'x'}, 'labels')]
+        )
+        assert len(self._shapes(path)) == 1

@@ -14,7 +14,8 @@ colormap               ``omero.channels[].color`` (the colormap's brighter end)
 contrast_limits        ``omero.channels[].window.start`` / ``.end``
 visible                ``omero.channels[].active``
 scale, units, axes     ``multiscales[].axes`` and ``coordinateTransformations``
-multiscale data        one dataset per level
+multiscale data        one dataset per level; an image over 2048 pixels wide
+                       or high that has one level gets smaller ones
 labels layers          ``labels/<name>``, an image-label with the image's
                        levels; a direct colormap becomes ``image-label.colors``
 =====================  ==================================================
@@ -62,6 +63,11 @@ if TYPE_CHECKING:
     from bioio_ome_zarr.writers import OMEZarrWriter
 
 logger = logging.getLogger(__name__)
+
+# An image larger than this in Y or X gets levels, down to the second size.
+# napari shows a smaller one quickly enough without them.
+_NEEDS_LEVELS = 2048
+_SMALLEST_LEVEL = 1024
 
 # The NGFF version that goes with each Zarr format.
 NGFF_VERSIONS = {2: '0.4', 3: '0.5'}
@@ -507,10 +513,10 @@ def _write_root_image(
         da.stack(same_level, axis=c)
         for same_level in zip(*(_lazy_levels(s) for s in specs), strict=True)
     ]
+    if len(levels) == 1 and first.layer_type == 'image':
+        levels = _with_smaller_levels(levels[0])
     dtype = levels[0].dtype
-    level_shapes = [
-        tuple(int(d) for d in np.shape(level)) for level in first.data_levels
-    ]
+    level_shapes = [(*x.shape[:c], *x.shape[c + 1 :]) for x in levels]
     channels = [
         Channel(
             label=spec.name,
@@ -574,6 +580,31 @@ def _write_label(
     group.attrs.put(attrs)
 
 
+def _with_smaller_levels(image: da.Array) -> list[da.Array]:
+    """*image*, and if it is large, copies with Y and X halved each time.
+
+    Zoomed out, a viewer then doesn't have to load all of it.  Z is kept, so
+    that every slice can be shown.
+    """
+    import dask.array as da
+
+    def mean(block: np.ndarray, axis: Any = None) -> np.ndarray:
+        average = block.mean(axis=axis)
+        return average if block.dtype.kind == 'f' else np.rint(average)
+
+    levels = [image]
+    if max(image.shape[-2:]) <= _NEEDS_LEVELS:
+        return levels
+    halve = {image.ndim - 2: 2, image.ndim - 1: 2}
+    while (
+        max(levels[-1].shape[-2:]) > _SMALLEST_LEVEL
+        and min(levels[-1].shape[-2:]) > 1
+    ):
+        smaller = da.coarsen(mean, levels[-1], halve, trim_excess=True)
+        levels.append(smaller.astype(image.dtype))
+    return levels
+
+
 def _write_levels(writer: OMEZarrWriter, levels: list[da.Array]) -> None:
     """Fill the arrays that bioio-ome-zarr made, chunk by chunk.
 
@@ -583,12 +614,36 @@ def _write_levels(writer: OMEZarrWriter, levels: list[da.Array]) -> None:
     import dask.array as da
 
     writer.initialize()
+    _say_where_levels_are(writer.store)
     # No two tasks share a chunk of the file, so they need no lock.
     chunked = [
         level.astype(array.dtype).rechunk(array.chunks)
         for level, array in zip(levels, writer.datasets, strict=True)
     ]
     da.store(chunked, writer.datasets, lock=False)
+
+
+def _say_where_levels_are(path: str) -> None:
+    """Add the position of each smaller level, which bioio-ome-zarr leaves out.
+
+    A pixel's position is its center.  The first pixel of a level covers
+    several of level 0, so its center is further from the corner.  napari
+    draws the levels of a layer in the same way.
+    """
+    import zarr
+
+    group = zarr.open_group(path, mode='r+')
+    attrs = group.attrs.asdict()
+    (multiscale,) = attrs.get('ome', attrs)['multiscales']
+    full, *smaller = (
+        dataset['coordinateTransformations']
+        for dataset in multiscale['datasets']
+    )
+    for steps in smaller:
+        pairs = zip(steps[0]['scale'], full[0]['scale'], strict=True)
+        shift = [(size - size_0) / 2 for size, size_0 in pairs]
+        steps.append({'type': 'translation', 'translation': shift})
+    group.attrs.put(attrs)
 
 
 def _nearest(data: da.Array, shape: tuple[int, ...]) -> da.Array:
