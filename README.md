@@ -178,7 +178,7 @@ Preferences dialog.
 
 ### Multi-channel Images
 
-Multi-channel images are **always split** into individual layers (one per channel), using channel names from metadata when available. Images take the channel colors stored in OME-Zarr and OME-TIFF files, and otherwise colorblind-friendly colormaps. Exactly three 8-bit channels without stored colors open as red, green and blue, because they are often a photo, such as a brightfield slide scan.
+Multi-channel images are **always split** into individual layers (one per channel), using channel names from metadata when available. A layer is named `channel :: file`, like `DAPI :: cells`, or `channel :: scene :: file` when the file has several scenes. A channel without a name is `ch0`, or left out when it is the only one. Images take the channel colors stored in OME-Zarr and OME-TIFF files, and otherwise colorblind-friendly colormaps. Exactly three 8-bit channels without stored colors open as red, green and blue, because they are often a photo, such as a brightfield slide scan.
 
 ### Mosaic/Tiled Images
 

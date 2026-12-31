@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
@@ -17,7 +18,7 @@ from .utils._channel_display import display_from_ome, display_from_omero
 from .utils._colormap_utils import RGB
 from .utils._layer_metadata import LayerAttrs, build_layer_attrs
 from .utils._layer_types import SavedLayerType, recorded_layer_types
-from .utils._layer_utils import build_layer_tuple
+from .utils._layer_utils import build_layer_tuple, file_stem
 from .utils._zarr_labels import (
     LABELS_SKIPPED,
     LabelImage,
@@ -41,6 +42,14 @@ logger = logging.getLogger(__name__)
 SAMPLES_DIM = 'S'
 # Sample counts napari can draw as one RGB(A) layer.
 RGB_SIZES = (3, 4)
+
+
+def _is_default_channel_name(name: str, index: int) -> bool:
+    """Whether a reader made *name* up, e.g. ``0`` or ``Channel:0:0``.
+
+    A number that isn't the channel's own, such as ``488``, is a real name.
+    """
+    return not name or bool(re.fullmatch(rf'(Channel:(.*:)?)?{index}', name))
 
 
 @runtime_checkable
@@ -392,13 +401,14 @@ class nImage(BioImage):
         Returns
         -------
         str
-            The stem of the filename (no extension, no parent path), or
-            ``'unknown'`` when the image was created from array data.
+            The file name without its extension (``.ome.zarr`` counts as
+            one) or parent path, or ``'unknown'`` when the image was created
+            from array data.
 
         Examples
         --------
         >>> nImage("/data/cells.ome.tiff").path_stem
-        'cells.ome'
+        'cells'
         >>> nImage("s3://bucket/experiment/image.zarr").path_stem
         'image'
 
@@ -409,8 +419,8 @@ class nImage(BioImage):
             from pathlib import PurePosixPath
             from urllib.parse import urlparse
 
-            return PurePosixPath(urlparse(self.path).path).stem
-        return Path(self.path).stem
+            return file_stem(PurePosixPath(urlparse(self.path).path))
+        return file_stem(Path(self.path))
 
     @property
     def _layer_channel_names(self) -> list[str]:
@@ -424,35 +434,41 @@ class nImage(BioImage):
 
     @property
     def _base_layer_name(self) -> str:
-        """The scene-qualified path stem that every layer name ends with."""
-        parts: list[str] = []
-        if len(self.scenes) > 1 or self.current_scene != 'Image:0':
-            parts.extend([str(self.current_scene_index), self.current_scene])
-        parts.append(self.path_stem)
-        return ' :: '.join(parts)
+        """The file, after the scene if there are several.
+
+        A scene without a name of its own is ``scene0``.
+        """
+        if len(self.scenes) == 1:
+            return self.path_stem
+        i, scene = self.current_scene_index, self.current_scene
+        if scene in (str(i), f'Image:{i}'):
+            scene = f'scene{i}'
+        elif self.scenes.count(scene) > 1:
+            scene = f'{i} :: {scene}'
+        return f'{scene} :: {self.path_stem}'
 
     @property
     def layer_names(self) -> list[str]:
         """Per-channel layer names for napari.
 
         Returns one name per channel (or one for RGB), without the label
-        images that :meth:`get_layer_data_tuples` adds. The base name is the
-        scene-qualified :attr:`path_stem`; channel names are prepended using
-        ``' :: '`` as a delimiter when present.
+        images that :meth:`get_layer_data_tuples` adds. A name has the
+        channel, the scene if there are several, and :attr:`path_stem`,
+        with ``' :: '`` between them.
+
+        A channel without a name in the file is ``ch0``, or left out when it
+        is the only one.
 
         Returns
         -------
         list[str]
-            e.g. ``['membrane :: cells.ome', 'nuclei :: cells.ome']``
-            for a 2-channel file, or ``['0 :: cells.ome']`` for a
-            single-channel OME image with a default ``C`` coordinate.
-            Only when no ``C`` dimension is present at all will the name
-            be just ``['cells.ome']``.
+            e.g. ``['membrane :: cells', 'nuclei :: cells']`` for a
+            2-channel file, or ``['cells']`` for one unnamed channel.
 
         Examples
         --------
         >>> nImage("cells.ome.tiff").layer_names
-        ['0 :: cells.ome']
+        ['membrane :: cells', 'nuclei :: cells']
 
         """
         base_name = self._base_layer_name
@@ -466,11 +482,19 @@ class nImage(BioImage):
 
         # Single channel (C=1 is squeezed out of layer_data)
         if self.dims.C == 1:
-            ch_name = channel_names[0]
-            return [f'{ch_name} :: {base_name}' if ch_name else base_name]
+            (name,) = channel_names
+            # Saving a layer named after its file gives the channel that name.
+            if _is_default_channel_name(name, 0) or name == self.path_stem:
+                return [base_name]
+            return [f'{name} :: {base_name}']
 
         # Multichannel
-        return [f'{ch} :: {base_name}' for ch in channel_names]
+        return [
+            f'ch{i} :: {base_name}'
+            if _is_default_channel_name(name, i)
+            else f'{name} :: {base_name}'
+            for i, name in enumerate(channel_names)
+        ]
 
     @property
     def layer_attrs(self) -> LayerAttrs:
@@ -696,11 +720,7 @@ class nImage(BioImage):
         multiscale = attrs.get('ome', attrs)['multiscales'][0]
         name = multiscale.get('name') or 'labels'
         label = read_label(root, name, self.reference_xarray.dims)
-        # The scene has the name of the labels, so it isn't repeated.
-        source = (
-            self._base_layer_name if len(self.scenes) > 1 else self.path_stem
-        )
-        return self._label_tuple(label, source)
+        return self._label_tuple(label, self._base_layer_name)
 
     def _label_layer_tuples(self) -> list[FullLayerDataTuple]:
         """Labels layers for the label images inside an OME-Zarr image."""
