@@ -18,7 +18,7 @@ def normalize_ext(e: str) -> str:
     return e
 
 
-def main():
+def main() -> None:
     exts = set()
     for info in BIOIO_PLUGINS.values():
         for e in info.get('extensions', []):

@@ -5,9 +5,12 @@ from functools import partial
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from napari.types import LayerDataTuple, PathLike, ReaderFunction
+    from collections.abc import Callable
+
+    from napari.types import PathLike
 
     from .nimage import nImage
+    from .utils._layer_types import FullLayerDataTuple
 
 logger = logging.getLogger(__name__)
 
@@ -16,7 +19,7 @@ def napari_get_reader(
     path: PathLike,
     open_first_scene_only: bool | None = None,
     open_all_scenes: bool | None = None,
-) -> ReaderFunction | None:
+) -> Callable[[PathLike], list[FullLayerDataTuple] | list[tuple[None]]]:
     """Get the appropriate reader function for a single given path.
 
     Parameters
@@ -34,7 +37,7 @@ def napari_get_reader(
 
     Returns
     -------
-    ReaderFunction
+    callable
         The reader function for the given path
     """
 
@@ -67,7 +70,7 @@ def napari_reader_function(
     path: PathLike,
     open_first_scene_only: bool = False,
     open_all_scenes: bool = False,
-) -> list[LayerDataTuple] | None:
+) -> list[FullLayerDataTuple] | list[tuple[None]]:
     """
     Read a file using bioio.
 
@@ -101,7 +104,7 @@ def napari_reader_function(
         # Try to open plugin installer widget
         # If no viewer available, this will re-raise
         _open_plugin_installer(path)
-        return None
+        return _no_layers()
 
     logger.info('Bioio: Reading file with %d scenes', len(img.scenes))
 
@@ -114,7 +117,7 @@ def napari_reader_function(
     # open all scenes as layers
     if open_all_scenes:
         layer_list = []
-        notes = []
+        notes: list[str] = []
         for scene in img.scenes:
             img.set_scene(scene)
             layer_list.extend(img.get_layer_data_tuples())
@@ -124,7 +127,12 @@ def napari_reader_function(
 
     # else: open scene widget
     _open_scene_container(path=path, img=img)
-    return [(None,)]  # type: ignore[return-value]
+    return _no_layers()
+
+
+def _no_layers() -> list[tuple[None]]:
+    """npe2's way to say that the file was read, but adds no layer."""
+    return [(None,)]
 
 
 def _show_notes(notes: list[str]) -> None:
@@ -148,6 +156,12 @@ def _open_scene_container(path: PathLike, img: nImage) -> None:
     from .widgets._scene_widget import DELIMITER, nImageSceneWidget
 
     viewer = napari.current_viewer()
+    if viewer is None:
+        raise RuntimeError(
+            f'{path} has {len(img.scenes)} scenes, and there is no napari '
+            'viewer to choose one in. Pass open_first_scene_only=True or '
+            'open_all_scenes=True, or use nImage and its set_scene().'
+        )
     viewer.window.add_dock_widget(
         nImageSceneWidget(viewer, path, img),
         area='right',

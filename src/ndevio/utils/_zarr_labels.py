@@ -8,12 +8,13 @@ from the zarr group bioio has already opened.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Container, Hashable, Mapping
 from dataclasses import dataclass
 from importlib.util import find_spec
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ..bioio_plugins._compatibility import multiscale_as_v05
+from ._zarr_groups import ome_attrs, subarray, subgroup
 
 if TYPE_CHECKING:
     import dask.array as da
@@ -62,8 +63,17 @@ class LabelImage:
         }
 
 
+class Multiscale(NamedTuple):
+    """The levels of an image or label image, and what level 0's axes mean."""
+
+    levels: list[zarr.Array[Any]]  # full resolution first
+    dims: list[str]
+    scale: list[float]
+    units: list[str | None]
+
+
 def read_labels(
-    root: zarr.Group, image_dims: Sequence[str], notes: list[str]
+    root: zarr.Group, image_dims: Container[Hashable], notes: list[str]
 ) -> list[LabelImage]:
     """Open every label image that the ``labels/`` group lists.
 
@@ -74,7 +84,7 @@ def read_labels(
     ----------
     root : zarr.Group
         The image's group.
-    image_dims : sequence of str
+    image_dims : container of str
         The squeezed dims of the image.  Size-1 axes of a label that the
         image doesn't have are dropped, so that both line up in napari.
     notes : list of str
@@ -83,7 +93,7 @@ def read_labels(
 
     """
     try:
-        group = root['labels']
+        group = subgroup(root, 'labels')
     except KeyError:
         return []
     except Exception as e:  # noqa: BLE001 - e.g. a bucket that answers 403
@@ -97,7 +107,9 @@ def read_labels(
     labels = []
     for name in names:
         try:
-            labels.append(read_label(group[name], str(name), image_dims))
+            labels.append(
+                read_label(subgroup(group, name), str(name), image_dims)
+            )
         except Exception as e:  # noqa: BLE001 - other people's files
             logger.warning('Skipping label image %r: %s', name, e)
             notes.append(LABELS_SKIPPED)
@@ -105,7 +117,7 @@ def read_labels(
 
 
 def read_label(
-    group: zarr.Group, name: str, image_dims: Sequence[str]
+    group: zarr.Group, name: str, image_dims: Container[Hashable]
 ) -> LabelImage:
     """Open one label image.  See :func:`read_labels` for the arguments."""
     import dask.array as da
@@ -133,13 +145,11 @@ def read_label(
     )
 
 
-def open_multiscale(
-    group: zarr.Group,
-) -> tuple[list[zarr.Array], list[str], list[float], list[str | None]]:
+def open_multiscale(group: zarr.Group) -> Multiscale:
     """The levels, dims, level-0 scale and units of an image or label image."""
     multiscale = multiscale_as_v05(ome_attrs(group)['multiscales'][0])
     datasets = multiscale['datasets']
-    arrays = [group[dataset['path']] for dataset in datasets]
+    arrays = [subarray(group, dataset['path']) for dataset in datasets]
     # OME-Zarr 0.3 has plain strings as axes, later versions have dicts.
     axes = [
         axis if isinstance(axis, Mapping) else {'name': axis}
@@ -155,14 +165,7 @@ def open_multiscale(
             strict=True,
         )
     ]
-    return arrays, dims, scale, [axis.get('unit') for axis in axes]
-
-
-def ome_attrs(group: zarr.Group) -> Mapping[str, Any]:
-    """OME-Zarr 0.5 nests its metadata under 'ome'; 0.4 does not."""
-    attrs = group.attrs.asdict()
-    ome = attrs.get('ome')
-    return ome if isinstance(ome, Mapping) else attrs
+    return Multiscale(arrays, dims, scale, [axis.get('unit') for axis in axes])
 
 
 def _scale(node: Mapping[str, Any], ndim: int) -> list[float]:
@@ -173,7 +176,7 @@ def _scale(node: Mapping[str, Any], ndim: int) -> list[float]:
 
 
 def _colors(image_label: Any) -> dict[int, tuple[float, ...]]:
-    colors = {}
+    colors: dict[int, tuple[float, ...]] = {}
     if isinstance(image_label, Mapping):
         for entry in image_label.get('colors') or []:
             try:

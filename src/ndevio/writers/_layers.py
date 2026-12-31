@@ -17,9 +17,9 @@ from typing import Any
 
 import numpy as np
 
-logger = logging.getLogger(__name__)
+from ..utils._layer_types import FullLayerDataTuple, SavedLayerType
 
-SUPPORTED_LAYER_TYPES = frozenset({'image', 'labels'})
+logger = logging.getLogger(__name__)
 
 # The axes a layer may have, in NGFF's order; the writer adds C.
 _AXES = ('T', 'Z', 'Y', 'X')
@@ -49,7 +49,7 @@ class LayerSaveSpec:
     """One napari layer, checked and ready to write."""
 
     data_levels: tuple[Any, ...]  # level 0 first (highest resolution)
-    layer_type: str
+    layer_type: SavedLayerType
     name: str
     scale: tuple[float, ...]
     axis_labels: tuple[str, ...]
@@ -64,7 +64,7 @@ class LayerSaveSpec:
 
 
 def normalize_layer_data(
-    layer_data: list[tuple[Any, dict[str, Any], str]],
+    layer_data: list[FullLayerDataTuple],
 ) -> list[LayerSaveSpec]:
     """Normalize a list of FullLayerData tuples into LayerSaveSpec objects.
 
@@ -86,8 +86,8 @@ def normalize_layer_data(
 
 
 def _with_short_names(
-    layer_data: list[tuple[Any, dict[str, Any], str]],
-) -> list[tuple[Any, dict[str, Any], str]]:
+    layer_data: list[FullLayerDataTuple],
+) -> list[FullLayerDataTuple]:
     """Name layers ``'DAPI'``, not ``'DAPI :: 0 :: Image :: cells.ome'``.
 
     nImage adds the scene and file to the names of the layers it opens.
@@ -98,7 +98,7 @@ def _with_short_names(
     for _, attrs, kind in layer_data:
         name = str((attrs or {}).get('name') or '')
         short.setdefault(kind, []).append(name.split(_NAME_DELIMITER)[0])
-    named = []
+    named: list[FullLayerDataTuple] = []
     for data, attrs, kind in layer_data:
         attrs = dict(attrs or {})
         name = str(attrs.get('name') or '').split(_NAME_DELIMITER)[0]
@@ -133,7 +133,7 @@ def _warn_if_moved(attrs: Mapping[str, Any]) -> None:
 
 
 def _normalize_rgb_as_channel_specs(
-    entry: tuple[Any, dict[str, Any], str],
+    entry: FullLayerDataTuple,
 ) -> list[LayerSaveSpec]:
     """Expand a single RGB layer ``(..., S)`` into one LayerSaveSpec per colour channel.
 
@@ -173,16 +173,21 @@ def _normalize_rgb_as_channel_specs(
     ]
 
 
-def _normalize_single_layer(
-    entry: tuple[Any, dict[str, Any], str],
-) -> LayerSaveSpec:
-    data, attrs, layer_type = entry
-    normalized_type = (layer_type or 'image').lower()
+def _saved_layer_type(layer_type: str) -> SavedLayerType:
+    match (layer_type or 'image').lower():
+        case 'image':
+            return 'image'
+        case 'labels':
+            return 'labels'
+        case other:
+            raise SaveNormalizationError(
+                f'Only image and labels layers can be saved, not {other}.'
+            )
 
-    if normalized_type not in SUPPORTED_LAYER_TYPES:
-        raise SaveNormalizationError(
-            f'Only image and labels layers can be saved, not {normalized_type}.'
-        )
+
+def _normalize_single_layer(entry: FullLayerDataTuple) -> LayerSaveSpec:
+    data, attrs, layer_type = entry
+    normalized_type = _saved_layer_type(layer_type)
 
     data_levels = _normalize_levels(data)
     axis_labels = _normalize_axis_labels(
@@ -315,7 +320,7 @@ def _normalize_levels(data: Any) -> tuple[Any, ...]:
 
 
 def _normalize_axis_labels(
-    axis_labels: Sequence[str] | None,
+    axis_labels: Sequence[object] | None,
     ndim: int,
 ) -> tuple[str, ...]:
     """Upper-case axis names, with napari's placeholders filled in."""
@@ -357,7 +362,7 @@ def _normalize_scale(
 
 
 def _normalize_units(
-    units: Sequence[str | None] | None,
+    units: Sequence[object] | None,  # strings, or units of pint
     ndim: int,
 ) -> tuple[str | None, ...]:
     if units is None:
@@ -369,7 +374,7 @@ def _normalize_units(
     )
 
 
-def local_path(path: str, file_format: str) -> Path:
+def local_path(path: str | Path, file_format: str) -> Path:
     """*path*, unless it is on the web, where nothing can be saved."""
     if re.match(r'^[a-z0-9]+://', str(path)):
         raise SaveNormalizationError(

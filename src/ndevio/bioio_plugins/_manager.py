@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NoReturn
 
 from ._utils import get_installed_plugins
 
@@ -59,7 +59,7 @@ class ReaderPluginManager:
     ...     print(manager.get_installation_message())
     """
 
-    def __init__(self, path: PathLike | None = None):
+    def __init__(self, path: PathLike | None = None) -> None:
         self.path = Path(path) if path is not None else None
 
     @property
@@ -116,7 +116,7 @@ class ReaderPluginManager:
         return [
             plugin_name
             for plugin_name in suggested
-            if not BIOIO_PLUGINS.get(plugin_name, {}).get('core', False)
+            if not BIOIO_PLUGINS[plugin_name].get('core', False)
             and plugin_name not in installed
         ]
 
@@ -144,7 +144,7 @@ class ReaderPluginManager:
         )
 
 
-def raise_unsupported_with_suggestions(path: PathLike) -> None:
+def raise_unsupported_with_suggestions(path: PathLike) -> NoReturn:
     """Raise UnsupportedFileFormatError with installation suggestions.
 
     Parameters
