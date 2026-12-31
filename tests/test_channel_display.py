@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
 import numpy as np
 import pytest
 import zarr
@@ -15,15 +19,24 @@ CYCLE = ['cyan', 'magenta', 'yellow']
 RGB = ['FF0000', '00FF00', '0000FF']
 
 
-def _window(start, end, low=0, high=65535):
+def _window(
+    start: float, end: float, low: float = 0, high: float = 65535
+) -> dict[str, float]:
     return {'min': low, 'max': high, 'start': start, 'end': end}
 
 
 @pytest.fixture
-def make_store(tmp_path):
+def make_store(tmp_path: Path) -> Callable[..., Path]:
     """Write a CYX store with these ``omero`` channels."""
 
-    def _make(channels, *, version='0.5', levels=1, n=3, dtype='uint16'):
+    def _make(
+        channels: list[dict[str, Any]] | None,
+        *,
+        version: str = '0.5',
+        levels: int = 1,
+        n: int = 3,
+        dtype: str = 'uint16',
+    ) -> Path:
         path = tmp_path / 'image.ome.zarr'
         root = zarr.open_group(
             path, mode='w', zarr_format=2 if version == '0.4' else 3
@@ -49,7 +62,7 @@ def make_store(tmp_path):
         axes = [{'name': 'c', 'type': 'channel'}] + [
             {'name': name, 'type': 'space'} for name in 'yx'
         ]
-        meta = {
+        meta: dict[str, Any] = {
             'multiscales': [
                 {'version': version, 'axes': axes, 'datasets': datasets}
             ]
@@ -65,12 +78,14 @@ def make_store(tmp_path):
     return _make
 
 
-def _layers(path, **kwargs):
+def _layers(path: Path, **kwargs: Any) -> list[dict[str, Any]]:
     return [kw for _, kw, _ in nImage(path).get_layer_data_tuples(**kwargs)]
 
 
 @pytest.mark.parametrize('version', ['0.4', '0.5'])
-def test_zarr_layers_take_what_omero_states(make_store, version):
+def test_zarr_layers_take_what_omero_states(
+    make_store: Callable[..., Path], version: str
+) -> None:
     channels = [
         {'color': '0000FF', 'window': _window(100, 3000), 'active': True},
         {'color': '00ff00', 'window': _window(200, 2500), 'active': False},
@@ -106,7 +121,9 @@ def test_zarr_layers_take_what_omero_states(make_store, version):
         pytest.param([], id='no channels listed'),
     ],
 )
-def test_defaults_apply_when_nothing_was_chosen(make_store, channels):
+def test_defaults_apply_when_nothing_was_chosen(
+    make_store: Callable[..., Path], channels: list[dict[str, Any]] | None
+) -> None:
     layers = _layers(make_store(channels))
 
     assert [kw['colormap'] for kw in layers] == CYCLE
@@ -121,7 +138,11 @@ def test_defaults_apply_when_nothing_was_chosen(make_store, channels):
         pytest.param([{'color': 'FFFFFF'}] * 3, id='all white'),
     ],
 )
-def test_three_uint8_channels_open_as_a_photo(make_store, channels, levels):
+def test_three_uint8_channels_open_as_a_photo(
+    make_store: Callable[..., Path],
+    channels: list[dict[str, Any]] | None,
+    levels: int,
+) -> None:
     path = make_store(channels, dtype='uint8', levels=levels)
 
     layers = [
@@ -151,13 +172,20 @@ def test_three_uint8_channels_open_as_a_photo(make_store, channels, levels):
         ),
     ],
 )
-def test_other_channels_are_not_a_photo(make_store, channels, dtype, expected):
+def test_other_channels_are_not_a_photo(
+    make_store: Callable[..., Path],
+    channels: list[dict[str, Any]],
+    dtype: str,
+    expected: list[str],
+) -> None:
     layers = _layers(make_store(channels, n=len(channels), dtype=dtype))
 
     assert [kw.get('colormap') for kw in layers] == expected
 
 
-def test_a_labels_channel_is_not_part_of_a_photo(make_store):
+def test_a_labels_channel_is_not_part_of_a_photo(
+    make_store: Callable[..., Path],
+) -> None:
     channels = [{'label': n} for n in 'abc']
 
     layers = _layers(
@@ -167,7 +195,9 @@ def test_a_labels_channel_is_not_part_of_a_photo(make_store):
     assert [kw.get('colormap') for kw in layers] == ['magenta', 'green', None]
 
 
-def test_channel_kwargs_win_over_photo_colors(make_store):
+def test_channel_kwargs_win_over_photo_colors(
+    make_store: Callable[..., Path],
+) -> None:
     channels = [{'label': n} for n in 'abc']
 
     layers = _layers(
@@ -178,7 +208,9 @@ def test_channel_kwargs_win_over_photo_colors(make_store):
     assert [kw['colormap'] for kw in layers] == ['red', 'magma', 'blue']
 
 
-def test_zarr_colors_may_start_with_a_hash(make_store):
+def test_zarr_colors_may_start_with_a_hash(
+    make_store: Callable[..., Path],
+) -> None:
     layers = _layers(make_store([{'color': f'#{c}'} for c in RGB]))
 
     assert [kw['colormap'] for kw in layers] == [
@@ -188,7 +220,7 @@ def test_zarr_colors_may_start_with_a_hash(make_store):
     ]
 
 
-def test_black_counts_as_no_color(make_store):
+def test_black_counts_as_no_color(make_store: Callable[..., Path]) -> None:
     """Napari draws black as inverted gray, which hides other channels."""
     channels = [{'color': c} for c in ('000000', '00FF00', '0000FF')]
 
@@ -197,7 +229,7 @@ def test_black_counts_as_no_color(make_store):
     assert [kw['colormap'] for kw in layers] == ['cyan', '#00ff00', '#0000ff']
 
 
-def test_photo_keeps_its_full_range(make_store):
+def test_photo_keeps_its_full_range(make_store: Callable[..., Path]) -> None:
     """Stretching red, green and blue separately changes the colours."""
     photo = [{'color': c, 'window': _window(0, 65535)} for c in RGB]
 
@@ -215,7 +247,11 @@ def test_photo_keeps_its_full_range(make_store):
         ),
     ],
 )
-def test_unchosen_window_is_left_to_napari(make_store, colors, window):
+def test_unchosen_window_is_left_to_napari(
+    make_store: Callable[..., Path],
+    colors: list[str],
+    window: dict[str, float],
+) -> None:
     channels = [{'color': c, 'window': window} for c in colors]
 
     layers = _layers(make_store(channels))
@@ -231,7 +267,9 @@ def test_unchosen_window_is_left_to_napari(make_store, colors, window):
         pytest.param(100, 100, id='empty'),
     ],
 )
-def test_unusable_window_is_left_to_napari(make_store, start, end):
+def test_unusable_window_is_left_to_napari(
+    make_store: Callable[..., Path], start: int, end: float
+) -> None:
     channels = [{'color': c, 'window': _window(start, end)} for c in RGB]
 
     layers = _layers(make_store(channels))
@@ -239,7 +277,9 @@ def test_unusable_window_is_left_to_napari(make_store, start, end):
     assert not any('contrast_limits' in kw for kw in layers)
 
 
-def test_channel_kwargs_win_over_the_file(make_store):
+def test_channel_kwargs_win_over_the_file(
+    make_store: Callable[..., Path],
+) -> None:
     channels = [
         {'label': n, 'color': c} for n, c in zip('abc', RGB, strict=True)
     ]
@@ -252,7 +292,9 @@ def test_channel_kwargs_win_over_the_file(make_store):
 
 
 @pytest.mark.parametrize('n', [1, 3])
-def test_channel_kwargs_can_be_none(make_store, n):
+def test_channel_kwargs_can_be_none(
+    make_store: Callable[..., Path], n: int
+) -> None:
     channels = [
         {'label': name, 'color': c}
         for name, c in zip('abc'[:n], RGB[:n], strict=True)
@@ -264,7 +306,9 @@ def test_channel_kwargs_can_be_none(make_store, n):
 
 
 @pytest.mark.parametrize('n', [1, 3])
-def test_labels_layers_ignore_the_display(make_store, n):
+def test_labels_layers_ignore_the_display(
+    make_store: Callable[..., Path], n: int
+) -> None:
     layers = _layers(
         make_store([{'color': c} for c in RGB[:n]], n=n), layer_type='labels'
     )
@@ -272,7 +316,9 @@ def test_labels_layers_ignore_the_display(make_store, n):
     assert not any('colormap' in kw for kw in layers)
 
 
-def test_multiscale_zarr_without_omero_opens(make_store):
+def test_multiscale_zarr_without_omero_opens(
+    make_store: Callable[..., Path],
+) -> None:
     layers = _layers(make_store(None, levels=2))
 
     assert len({kw['name'] for kw in layers}) == 3
@@ -292,7 +338,9 @@ def test_multiscale_zarr_without_omero_opens(make_store):
         ),
     ],
 )
-def test_ome_tiff_channel_colors(tmp_path, colors, expected):
+def test_ome_tiff_channel_colors(
+    tmp_path: Path, colors: list[list[int]] | None, expected: list[str]
+) -> None:
     path = tmp_path / 'image.ome.tiff'
     data = np.zeros((len(expected), 8, 8), 'uint16')
     OmeTiffWriter.save(data, path, dim_order='CYX', channel_colors=colors)
@@ -300,7 +348,7 @@ def test_ome_tiff_channel_colors(tmp_path, colors, expected):
     assert [kw['colormap'] for kw in _layers(path)] == expected
 
 
-def test_ome_tiff_colors_follow_the_scene(tmp_path):
+def test_ome_tiff_colors_follow_the_scene(tmp_path: Path) -> None:
     path = tmp_path / 'image.ome.tiff'
     OmeTiffWriter.save(
         [np.zeros((1, 8, 8), 'uint16')] * 2,
@@ -315,7 +363,9 @@ def test_ome_tiff_colors_follow_the_scene(tmp_path):
     assert kwargs['colormap'] == '#0000ff'
 
 
-def test_opening_says_when_black_is_replaced_or_all_is_hidden(make_store):
+def test_opening_says_when_black_is_replaced_or_all_is_hidden(
+    make_store: Callable[..., Path],
+) -> None:
     channels = [
         {'color': c, 'active': False} for c in ('000000', '00FF00', '0000FF')
     ]
@@ -328,7 +378,7 @@ def test_opening_says_when_black_is_replaced_or_all_is_hidden(make_store):
     assert 'stored as hidden' in hidden
 
 
-def _two_scenes(tmp_path):
+def _two_scenes(tmp_path: Path) -> Path:
     """Only the first scene has a black channel."""
     path = tmp_path / 'scenes.ome.tiff'
     OmeTiffWriter.save(
@@ -340,7 +390,7 @@ def _two_scenes(tmp_path):
     return path
 
 
-def test_notes_are_about_the_layers_made_last(tmp_path):
+def test_notes_are_about_the_layers_made_last(tmp_path: Path) -> None:
     img = nImage(_two_scenes(tmp_path))
     img.get_layer_data_tuples()
     assert len(img._notes) == 1
@@ -351,7 +401,9 @@ def test_notes_are_about_the_layers_made_last(tmp_path):
     assert img._notes == []
 
 
-def test_opening_all_scenes_keeps_the_notes_of_each(tmp_path, monkeypatch):
+def test_opening_all_scenes_keeps_the_notes_of_each(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     shown = []
     monkeypatch.setattr('ndevio._napari_reader._show_notes', shown.extend)
 
@@ -364,7 +416,9 @@ def test_opening_all_scenes_keeps_the_notes_of_each(tmp_path, monkeypatch):
     assert 'stored as black' in note
 
 
-def test_opening_says_nothing_about_ordinary_channels(make_store):
+def test_opening_says_nothing_about_ordinary_channels(
+    make_store: Callable[..., Path],
+) -> None:
     channels = [{'color': c, 'active': c != '00FF00'} for c in RGB]
     img = nImage(make_store(channels))
 
