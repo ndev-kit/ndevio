@@ -21,8 +21,7 @@ labels layers          ``labels/<name>``, an image-label with the image's
 
 One labels layer saved alone is an image-label at the root.  The spec has no
 place for several without an image, so those are stacked as the channels of
-the root image.  An ``ndevio`` attribute records the layer type of each
-channel, so that nImage opens them as labels.
+the root image.  An ``ndevio`` attribute then records that they are labels.
 
 Labels layers saved to a store that holds an image are added to it, in the
 store's own version (NGFF 0.4 or 0.5).
@@ -430,10 +429,11 @@ def _write_specs(
     level_shapes = _write_root_image(path, root_specs, image_name)
 
     root = zarr.open_group(path, mode='r+')
-    root.attrs[NDEVIO_ATTR] = {
-        'version': NDEVIO_ATTR_VERSION,
-        'layer_types': [s.layer_type for s in root_specs],
-    }
+    if not images:
+        root.attrs[NDEVIO_ATTR] = {
+            'version': NDEVIO_ATTR_VERSION,
+            'layer_types': ['labels'] * len(labels),
+        }
     if label_specs:
         folders = _label_folders([s.name for s in label_specs])
         group = root.require_group(LABELS_GROUP)
