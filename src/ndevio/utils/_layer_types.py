@@ -7,15 +7,18 @@ an ``ndevio`` attribute in OME-Zarr, an ``ndevio`` annotation in OME-TIFF.
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
     from ome_types import OME
 
+# The layers that ndevio's writers can save.
+SavedLayerType = Literal['image', 'labels']
+
 
 def recorded_layer_types(
     raw_metadata: Any, scene_index: int, n_channels: int
-) -> list[str]:
+) -> list[SavedLayerType]:
     """``'image'`` or ``'labels'`` per channel; ``'image'`` if not recorded.
 
     *raw_metadata* is what the bioio reader gives: the OME of an OME-TIFF, or
@@ -33,13 +36,13 @@ def recorded_layer_types(
         or any(t not in ('image', 'labels') for t in types)
     ):
         return ['image'] * n_channels
-    return types
+    return ['labels' if t == 'labels' else 'image' for t in types]
 
 
 def _annotation(ome: OME, scene_index: int) -> Any:
     """What ndevio's annotation of this image says, if it has one."""
     refs = {ref.id for ref in ome.images[scene_index].annotation_refs}
-    for note in ome.structured_annotations:
+    for note in ome.structured_annotations or ():
         if note.namespace == 'ndevio' and note.id in refs:
             try:
                 return json.loads(note.value)
