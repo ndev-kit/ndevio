@@ -17,7 +17,7 @@ from .utils._layer_utils import (
     build_layer_tuple,
     resolve_layer_type,
 )
-from .utils._zarr_labels import read_labels
+from .utils._zarr_labels import LABELS_SKIPPED, read_labels
 
 if TYPE_CHECKING:
     import xarray as xr
@@ -578,7 +578,9 @@ class nImage(BioImage):
             zip(self.layer_axis_labels, self.layer_units, strict=True)
         )
         tuples = []
-        for label in read_labels(root, self.reference_xarray.dims):
+        for label in read_labels(
+            root, self.reference_xarray.dims, self._notes
+        ):
             data = label.levels
             if not self._is_remote and self._fits_in_memory(data[0].nbytes):
                 # napari can only paint on a single level, in memory.
@@ -588,6 +590,7 @@ class nImage(BioImage):
                     logger.warning(
                         'Skipping label image %r: %s', label.name, e
                     )
+                    self._notes.append(LABELS_SKIPPED)
                     continue
             elif len(data) > 1:
                 kind = 'Remote' if self._is_remote else 'Large'

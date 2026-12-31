@@ -129,10 +129,15 @@ def napari_reader_function(
 
 def _show_notes(notes: list[str]) -> None:
     """Show each thing nImage noted about the layers once."""
-    from napari.utils.notifications import show_info
+    from napari.utils.notifications import show_info, show_warning
+
+    from .utils._zarr_labels import LABELS_SKIPPED
 
     for note in dict.fromkeys(notes):
-        show_info(note)
+        if note == LABELS_SKIPPED:
+            show_warning(note)
+        else:
+            show_info(note)
 
 
 def _open_scene_container(path: PathLike, img: nImage) -> None:

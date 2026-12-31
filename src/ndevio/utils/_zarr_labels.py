@@ -19,6 +19,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# Shown as a warning, because part of the file is missing from the viewer.
+LABELS_SKIPPED = 'Some labels could not be opened (see the log).'
+
 # The highest label value that napari can give its own colour without numba.
 _MAX_WITHOUT_NUMBA = 2**16
 
@@ -59,12 +62,12 @@ class LabelImage:
 
 
 def read_labels(
-    root: zarr.Group, image_dims: Sequence[str]
+    root: zarr.Group, image_dims: Sequence[str], notes: list[str]
 ) -> list[LabelImage]:
     """Open every label image that the ``labels/`` group lists.
 
     Nothing is loaded until the levels are computed.  A label that can't be
-    opened is logged and skipped, so that the image still opens.
+    opened is skipped, so that the image still opens.
 
     Parameters
     ----------
@@ -73,6 +76,9 @@ def read_labels(
     image_dims : sequence of str
         The squeezed dims of the image.  Size-1 axes of a label that the
         image doesn't have are dropped, so that both line up in napari.
+    notes : list of str
+        Gets ``LABELS_SKIPPED`` for each label that is skipped; the log
+        says which one, and why.
 
     """
     try:
@@ -93,6 +99,7 @@ def read_labels(
             labels.append(_read_label(group[name], str(name), image_dims))
         except Exception as e:  # noqa: BLE001 - other people's files
             logger.warning('Skipping label image %r: %s', name, e)
+            notes.append(LABELS_SKIPPED)
     return labels
 
 

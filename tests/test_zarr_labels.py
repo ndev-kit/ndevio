@@ -228,7 +228,7 @@ def test_labels_stored_in_one_color_use_the_cycle(make_store):
 
 @pytest.fixture
 def notifications():
-    """The info messages napari was asked to show."""
+    """The messages napari was asked to show, of one severity."""
     from napari.utils.notifications import (
         NotificationSeverity,
         notification_manager,
@@ -237,10 +237,10 @@ def notifications():
     with notification_manager:
         notification_manager.records.clear()
         # Warnings from other libraries are recorded too.
-        yield lambda: [
+        yield lambda severity='info': [
             str(n.message)
             for n in notification_manager.records
-            if n.severity == NotificationSeverity.INFO
+            if n.severity == NotificationSeverity(severity)
         ]
         notification_manager.records.clear()
 
@@ -319,3 +319,24 @@ def test_a_damaged_label_does_not_stop_the_rest(make_store, caplog):
 
     assert kinds == ['image', 'image', 'labels']
     assert "Skipping label image 'broken'" in caplog.text
+
+
+@pytest.mark.parametrize('problem', ['missing', 'damaged'])
+def test_opening_warns_once_about_skipped_labels(
+    make_store, notifications, problem
+):
+    names = ['a', 'b']
+    stored = {} if problem == 'missing' else dict.fromkeys(names, (LABELS, {}))
+    path = make_store(
+        {**stored, 'nuclei': (LABELS, {})}, listed=[*names, 'nuclei']
+    )
+    for chunk in (path / 'labels').glob('[ab]/0/c/**/*'):
+        if chunk.is_file():
+            chunk.write_bytes(b'not a chunk')
+
+    layers = napari_reader_function(path)
+
+    assert [kind for _, _, kind in layers] == ['image', 'image', 'labels']
+    assert notifications('warning') == [
+        'Some labels could not be opened (see the log).'
+    ]
