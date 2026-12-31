@@ -5,16 +5,25 @@ This module tests:
 - _open_plugin_installer integration with napari viewer (needs viewer)
 """
 
+from __future__ import annotations
+
+from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
 import pytest
+
+if TYPE_CHECKING:
+    from napari import Viewer
+
+    from ndevio.widgets._plugin_install_widget import PluginInstallerWidget
 
 
 class TestPluginInstallerWidget:
     """Tests for PluginInstallerWidget behavior."""
 
-    def test_standalone_mode(self):
+    def test_standalone_mode(self) -> None:
         """Test widget in standalone mode - no path, shows generic title."""
         from ndevio.widgets._plugin_install_widget import PluginInstallerWidget
 
@@ -24,7 +33,7 @@ class TestPluginInstallerWidget:
         assert widget.manager.path is None
         assert 'Install BioIO Reader Plugin' in widget._title_label.value
 
-    def test_error_mode_with_path(self):
+    def test_error_mode_with_path(self) -> None:
         """Test widget in error mode - has path, preselects suggested plugin."""
         from ndevio.bioio_plugins._manager import ReaderPluginManager
         from ndevio.widgets._plugin_install_widget import PluginInstallerWidget
@@ -46,7 +55,7 @@ class TestPluginInstallerWidget:
             # Value should be set to first installable plugin
             assert widget._plugin_select.value is not None
 
-    def test_install_button_behavior(self):
+    def test_install_button_behavior(self) -> None:
         """Test install button: queues installation and updates status."""
         from ndevio.widgets._plugin_install_widget import PluginInstallerWidget
 
@@ -62,7 +71,7 @@ class TestPluginInstallerWidget:
             mock_install.assert_called_once_with('bioio-imageio')
             assert 'Installing' in widget._status_label.value
 
-    def test_install_without_selection_shows_error(self):
+    def test_install_without_selection_shows_error(self) -> None:
         """Test that clicking install with no selection shows error."""
         from ndevio.widgets._plugin_install_widget import PluginInstallerWidget
 
@@ -78,7 +87,9 @@ class TestOpenPluginInstallerIntegration:
     """Integration tests for _open_plugin_installer with napari viewer."""
 
     @pytest.fixture
-    def viewer_with_plugin_installer(self, make_napari_viewer):
+    def viewer_with_plugin_installer(
+        self, make_napari_viewer: Callable[..., Viewer]
+    ) -> tuple[Viewer, PluginInstallerWidget, Path]:
         """Fixture that creates viewer and opens plugin installer for .czi."""
         import ndevio._napari_reader as reader_module
 
@@ -88,18 +99,22 @@ class TestOpenPluginInstallerIntegration:
         reader_module._open_plugin_installer(test_path)
 
         # Find the widget
-        widget = None
+        widget: Any = None
         for name, w in viewer.window._dock_widgets.items():
             if 'Install BioIO Plugin' in name:
                 # `inner_widget()` does this, but only since napari 0.6.2
-                widget = w.widget()._magic_widget
+                docked: Any = w.widget()
+                widget = docked._magic_widget
                 break
 
         return viewer, widget, test_path
 
     def test_docks_widget_with_correct_state(
-        self, viewer_with_plugin_installer
-    ):
+        self,
+        viewer_with_plugin_installer: tuple[
+            Viewer, PluginInstallerWidget, Path
+        ],
+    ) -> None:
         """Test that _open_plugin_installer docks widget with correct state."""
         viewer, widget, test_path = viewer_with_plugin_installer
 

@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -21,7 +24,15 @@ OMERO = {
 }
 
 
-def _write(group, data, dims, *, name='image', levels=1, **extra):
+def _write(
+    group: zarr.Group,
+    data: np.ndarray,
+    dims: str,
+    *,
+    name: str = 'image',
+    levels: int = 1,
+    **extra: Any,
+) -> None:
     """Write *data* as an OME-Zarr 0.6 image, with its levels aligned."""
     datasets = []
     for level in range(levels):
@@ -65,24 +76,26 @@ def _write(group, data, dims, *, name='image', levels=1, **extra):
     _set_ome(group, multiscales=[multiscale], **extra)
 
 
-def _set_ome(group, **meta):
+def _set_ome(group: zarr.Group, **meta: Any) -> None:
     group.attrs['ome'] = {'version': '0.6', **meta}
 
 
-def _edit_multiscale(path, edit):
+def _edit_multiscale(
+    path: Path, edit: Callable[[dict[str, Any]], None]
+) -> None:
     """Change the metadata of a store that has been written."""
     group = zarr.open_group(path, mode='r+')
-    ome = group.attrs['ome']
+    ome: Any = group.attrs['ome']
     edit(ome['multiscales'][0])
     group.attrs['ome'] = ome
 
 
-def _break(multiscale):
+def _break(multiscale: dict[str, Any]) -> None:
     """The levels end up in a coordinate system that isn't there."""
     multiscale['coordinateSystems'][0]['name'] = 'other'
 
 
-def _rotate(multiscale):
+def _rotate(multiscale: dict[str, Any]) -> None:
     """Say where the image is on the microscope's stage too."""
     systems = multiscale['coordinateSystems']
     systems.append({**systems[0], 'name': 'stage'})
@@ -102,7 +115,7 @@ def _rotate(multiscale):
 
 
 @pytest.fixture
-def store(tmp_path):
+def store(tmp_path: Path) -> Path:
     """A two-channel image with two levels, and labels ``nuclei``."""
     path = tmp_path / 'cells.ome.zarr'
     root = zarr.open_group(path, mode='w', zarr_format=3)
@@ -122,13 +135,13 @@ def store(tmp_path):
     return path
 
 
-def _assert_physical(kwargs):
+def _assert_physical(kwargs: dict[str, Any]) -> None:
     assert kwargs['scale'] == (2.0, 0.5, 0.5)
     assert kwargs['axis_labels'] == ('Z', 'Y', 'X')
     assert [str(u) for u in kwargs['units']] == ['micrometer'] * 3
 
 
-def _assert_mask(layer):
+def _assert_mask(layer: tuple[Any, ...]) -> None:
     data, kwargs, kind = layer
     assert kind == 'labels'
     assert kwargs['name'].startswith('nuclei :: ')
@@ -137,7 +150,9 @@ def _assert_mask(layer):
     _assert_physical(kwargs)
 
 
-def test_image_and_labels(store, caplog):
+def test_image_and_labels(
+    store: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     dapi, gfp, nuclei = nImage(store).get_layer_data_tuples()
 
     for (data, kwargs, kind), name, color in [
@@ -153,13 +168,13 @@ def test_image_and_labels(store, caplog):
     assert not [r for r in caplog.records if r.levelname == 'WARNING']
 
 
-def test_labels_by_their_path(store):
+def test_labels_by_their_path(store: Path) -> None:
     (nuclei,) = nImage(store / 'labels' / 'nuclei').get_layer_data_tuples()
 
     _assert_mask(nuclei)
 
 
-def test_labels_alone(store, tmp_path):
+def test_labels_alone(store: Path, tmp_path: Path) -> None:
     alone = tmp_path / 'alone.ome.zarr'
     (store / 'labels' / 'nuclei').rename(alone)
 
@@ -168,10 +183,10 @@ def test_labels_alone(store, tmp_path):
     _assert_mask(nuclei)
 
 
-def test_image_without_scale(store):
+def test_image_without_scale(store: Path) -> None:
     """0.6 can say that a pixel is one unit with ``identity``."""
 
-    def _identity(multiscale):
+    def _identity(multiscale: dict[str, Any]) -> None:
         del multiscale['datasets'][1]
         (transform,) = multiscale['datasets'][0]['coordinateTransformations']
         transform['type'] = 'identity'
@@ -185,7 +200,7 @@ def test_image_without_scale(store):
     assert [str(u) for u in kwargs['units']] == ['micrometer'] * 3
 
 
-def test_bioformats2raw(tmp_path):
+def test_bioformats2raw(tmp_path: Path) -> None:
     path = tmp_path / 'series.zarr'
     root = zarr.open_group(path, mode='w', zarr_format=3)
     _set_ome(root, **{'bioformats2raw.layout': 3})
@@ -199,11 +214,13 @@ def test_bioformats2raw(tmp_path):
     for scene, value in [('b', 1), ('a', 0)]:
         img.set_scene(scene)
         ((data, kwargs, _),) = img.get_layer_data_tuples()
-        assert (np.asarray(data) == value).all()
+        assert np.all(np.asarray(data) == value)
         _assert_physical(kwargs)
 
 
-def test_other_coordinate_systems_are_logged(store, caplog):
+def test_other_coordinate_systems_are_logged(
+    store: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     """The image opens in its own, and the log says what is left out."""
     _edit_multiscale(store, _rotate)
 
@@ -213,7 +230,9 @@ def test_other_coordinate_systems_are_logged(store, caplog):
     assert 'rotation' in caplog.text
 
 
-def test_invalid_image_opens_without_units(store, caplog):
+def test_invalid_image_opens_without_units(
+    store: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     _edit_multiscale(store, _break)
 
     *images, nuclei = nImage(store).get_layer_data_tuples()
@@ -224,7 +243,9 @@ def test_invalid_image_opens_without_units(store, caplog):
     _assert_mask(nuclei)
 
 
-def test_invalid_labels_are_skipped(store, caplog):
+def test_invalid_labels_are_skipped(
+    store: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     _edit_multiscale(store / 'labels' / 'nuclei', _break)
 
     img = nImage(store)
@@ -234,7 +255,9 @@ def test_invalid_labels_are_skipped(store, caplog):
     assert 'Could not read the OME-Zarr 0.6 metadata' in caplog.text
 
 
-def test_invalid_labels_alone_still_open(store, caplog):
+def test_invalid_labels_alone_still_open(
+    store: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     path = store / 'labels' / 'nuclei'
     _edit_multiscale(path, _break)
 
@@ -246,8 +269,11 @@ def test_invalid_labels_alone_still_open(store, caplog):
 
 
 def test_yaozarrs_is_only_imported_for_06(
-    store, make_ome_zarr, resources_dir, monkeypatch
-):
+    store: Path,
+    make_ome_zarr: Callable[[str], Path],
+    resources_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """The import takes a while, so other stores don't pay for it."""
     monkeypatch.delitem(sys.modules, 'yaozarrs', raising=False)
 

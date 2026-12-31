@@ -123,7 +123,7 @@ lint.ignore = [
 fix = true
 
 [tool.pyrefly]
-project-includes = ["src", "scripts"]
+project-includes = ["src", "scripts", "tests"]
 project-excludes = [
     "src/ndevio/_version.py",
     "src/ndevio/widgets/_utilities_container.py",

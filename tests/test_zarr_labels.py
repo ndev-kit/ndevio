@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
 import numpy as np
 import pytest
 import zarr
@@ -11,12 +15,24 @@ from ndevio import nImage
 from ndevio._napari_reader import napari_reader_function
 from ndevio.widgets._scene_widget import nImageSceneWidget
 
+if TYPE_CHECKING:
+    from napari import Viewer
+
 LABELS = np.zeros((4, 16, 16), 'uint32')
 LABELS[:, 2:6, 2:6] = 1
 LABELS[:, 8:14, 8:14] = 70000
 
 
-def _write(group, data, dims, *, version, levels=1, whole=1.0, **extra):
+def _write(
+    group: zarr.Group,
+    data: np.ndarray,
+    dims: str,
+    *,
+    version: str,
+    levels: int = 1,
+    whole: float = 1.0,
+    **extra: Any,
+) -> None:
     """Write *data* as an OME-Zarr multiscale, Z 2 um and YX 0.5 um."""
     scale = {'z': 2.0, 'y': 0.5, 'x': 0.5}
     datasets = []
@@ -49,7 +65,7 @@ def _write(group, data, dims, *, version, levels=1, whole=1.0, **extra):
     _set_attrs(group, version, multiscales=[multiscale], **extra)
 
 
-def _set_attrs(group, version, **meta):
+def _set_attrs(group: zarr.Group, version: str, **meta: Any) -> None:
     if version == '0.4':
         group.attrs.update(meta)
     else:
@@ -57,10 +73,17 @@ def _set_attrs(group, version, **meta):
 
 
 @pytest.fixture
-def make_store(tmp_path):
+def make_store(tmp_path: Path) -> Callable[..., Path]:
     """Write a two-channel image, with the label images given by name."""
 
-    def _make(labels, *, dims='zyx', version='0.5', listed=None, **kwargs):
+    def _make(
+        labels: dict[str, tuple[np.ndarray, dict[str, Any]]],
+        *,
+        dims: str = 'zyx',
+        version: str = '0.5',
+        listed: list[str] | None = None,
+        **kwargs: Any,
+    ) -> Path:
         path = tmp_path / 'cells.ome.zarr'
         root = zarr.open_group(
             path, mode='w', zarr_format=2 if version == '0.4' else 3
@@ -83,13 +106,15 @@ def make_store(tmp_path):
     return _make
 
 
-def _labels(path):
+def _labels(path: Path | str) -> list[tuple[Any, dict[str, Any]]]:
     tuples = nImage(path).get_layer_data_tuples()
     return [(data, kw) for data, kw, kind in tuples if kind == 'labels']
 
 
 @pytest.mark.parametrize('version', ['0.4', '0.5'])
-def test_labels_line_up_with_the_image(make_store, version):
+def test_labels_line_up_with_the_image(
+    make_store: Callable[..., Path], version: str
+) -> None:
     path = make_store({'nuclei': (LABELS, {})}, version=version, whole=3.0)
 
     *images, (data, kwargs, kind) = nImage(path).get_layer_data_tuples()
@@ -103,11 +128,13 @@ def test_labels_line_up_with_the_image(make_store, version):
         assert kwargs[key] == images[0][1][key]
 
 
-def test_labels_without_units_take_those_of_the_image(make_store):
+def test_labels_without_units_take_those_of_the_image(
+    make_store: Callable[..., Path],
+) -> None:
     """Otherwise napari drops the units of the whole viewer."""
     path = make_store({'nuclei': (LABELS, {})})
     group = zarr.open_group(path / 'labels' / 'nuclei', mode='r+')
-    ome = group.attrs['ome']
+    ome: Any = group.attrs['ome']
     for axis in ome['multiscales'][0]['axes']:
         del axis['unit']
     group.attrs['ome'] = ome
@@ -117,7 +144,9 @@ def test_labels_without_units_take_those_of_the_image(make_store):
     assert kwargs['units'] == ('micrometer',) * 3
 
 
-def test_size_1_axes_are_dropped_as_in_the_image(make_store):
+def test_size_1_axes_are_dropped_as_in_the_image(
+    make_store: Callable[..., Path],
+) -> None:
     path = make_store({'nuclei': (LABELS[None, None], {})}, dims='tczyx')
 
     ((data, kwargs),) = _labels(path)
@@ -126,7 +155,9 @@ def test_size_1_axes_are_dropped_as_in_the_image(make_store):
     assert kwargs['axis_labels'] == ('Z', 'Y', 'X')
 
 
-def test_labels_can_be_painted_when_they_fit_in_memory(make_store):
+def test_labels_can_be_painted_when_they_fit_in_memory(
+    make_store: Callable[..., Path],
+) -> None:
     """napari can't edit multiscale labels, so only the full size opens."""
     ((data, kwargs),) = _labels(make_store({'nuclei': (LABELS, {})}, levels=2))
 
@@ -137,7 +168,9 @@ def test_labels_can_be_painted_when_they_fit_in_memory(make_store):
     assert layer.data[0, 0, 0] == 5
 
 
-def test_big_labels_stay_lazy(make_store, monkeypatch):
+def test_big_labels_stay_lazy(
+    make_store: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     path = make_store({'nuclei': (LABELS, {})}, levels=2)
     monkeypatch.setattr(nImage, '_fits_in_memory', lambda *_: False)
 
@@ -147,7 +180,9 @@ def test_big_labels_stay_lazy(make_store, monkeypatch):
     assert all(hasattr(level, 'dask') for level in data)
 
 
-def test_remote_labels_stay_lazy(make_store, serve_directory):
+def test_remote_labels_stay_lazy(
+    make_store: Callable[..., Path], serve_directory: Callable[[Path], str]
+) -> None:
     path = make_store({'nuclei': (LABELS, {})}, levels=2)
 
     ((data, _),) = _labels(f'{serve_directory(path.parent)}/{path.name}')
@@ -156,7 +191,9 @@ def test_remote_labels_stay_lazy(make_store, serve_directory):
     np.testing.assert_array_equal(data[0].compute(), LABELS)
 
 
-def test_colors_stored_with_the_labels(make_store):
+def test_colors_stored_with_the_labels(
+    make_store: Callable[..., Path],
+) -> None:
     colors = [
         {'label-value': 1, 'rgba': [255, 0, 0, 255]},
         {'label-value': 70000},  # rgba is optional
@@ -172,7 +209,9 @@ def test_colors_stored_with_the_labels(make_store):
     np.testing.assert_allclose(layer.get_color(70000), (0.5, 0.5, 0.5, 1))
 
 
-def test_the_background_stays_transparent(make_store):
+def test_the_background_stays_transparent(
+    make_store: Callable[..., Path],
+) -> None:
     """Otherwise it hides the image under the labels."""
     colors = [
         {'label-value': 0, 'rgba': [0, 0, 0, 255]},
@@ -189,7 +228,9 @@ def test_the_background_stays_transparent(make_store):
     np.testing.assert_allclose(layer.get_color(1), (1, 0, 0, 1))
 
 
-def test_a_color_for_only_the_background_uses_the_cycle(make_store):
+def test_a_color_for_only_the_background_uses_the_cycle(
+    make_store: Callable[..., Path],
+) -> None:
     colors = [{'label-value': 0, 'rgba': [0, 0, 0, 255]}]
     path = make_store(
         {'nuclei': (LABELS, {'image-label': {'colors': colors}})}
@@ -200,7 +241,9 @@ def test_a_color_for_only_the_background_uses_the_cycle(make_store):
     assert 'colormap' not in kwargs
 
 
-def test_colors_out_of_range_are_ignored(make_store):
+def test_colors_out_of_range_are_ignored(
+    make_store: Callable[..., Path],
+) -> None:
     colors = [
         {'label-value': 1, 'rgba': [255, 0, 0, 255]},
         {'label-value': 2, 'rgba': [-1, 0, 0, 255]},
@@ -218,7 +261,9 @@ def test_colors_out_of_range_are_ignored(make_store):
         np.testing.assert_allclose(layer.get_color(value), (0.5, 0.5, 0.5, 1))
 
 
-def test_colors_that_need_numba_say_so_without_it(make_store, monkeypatch):
+def test_colors_that_need_numba_say_so_without_it(
+    make_store: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """napari can't draw them, and the labels would not open at all."""
     monkeypatch.setattr('ndevio.utils._zarr_labels.find_spec', lambda _: None)
     colors = [
@@ -236,7 +281,9 @@ def test_colors_that_need_numba_say_so_without_it(make_store, monkeypatch):
     assert img._notes == ['Install numba to see the stored label colors.']
 
 
-def test_labels_stored_in_one_color_use_the_cycle(make_store):
+def test_labels_stored_in_one_color_use_the_cycle(
+    make_store: Callable[..., Path],
+) -> None:
     """Otherwise labels that touch can't be told apart."""
     gray = [128, 128, 128, 128]
     colors = [
@@ -255,7 +302,7 @@ def test_labels_stored_in_one_color_use_the_cycle(make_store):
 
 
 @pytest.fixture
-def notifications():
+def notifications() -> Iterator[Callable[..., list[str]]]:
     """The messages napari was asked to show, of one severity."""
     from napari.utils.notifications import (
         NotificationSeverity,
@@ -266,14 +313,14 @@ def notifications():
         notification_manager.records.clear()
         # Warnings from other libraries are recorded too.
         yield lambda severity='info': [
-            str(n.message)
+            n.message
             for n in notification_manager.records
             if n.severity == NotificationSeverity(severity)
         ]
         notification_manager.records.clear()
 
 
-def _one_color():
+def _one_color() -> dict[str, Any]:
     return {
         'image-label': {
             'colors': [
@@ -285,8 +332,10 @@ def _one_color():
 
 
 def test_opening_says_when_labels_are_recolored_or_read_only(
-    make_store, serve_directory, notifications
-):
+    make_store: Callable[..., Path],
+    serve_directory: Callable[[Path], str],
+    notifications: Callable[..., list[str]],
+) -> None:
     labels = (LABELS, _one_color())
     path = make_store({'nuclei': labels, 'cells': labels}, levels=2)
 
@@ -299,7 +348,9 @@ def test_opening_says_when_labels_are_recolored_or_read_only(
     ]
 
 
-def test_opening_ordinary_labels_says_nothing(make_store, notifications):
+def test_opening_ordinary_labels_says_nothing(
+    make_store: Callable[..., Path], notifications: Callable[..., list[str]]
+) -> None:
     path = make_store({'nuclei': (LABELS, {})}, levels=2)
 
     napari_reader_function(path)
@@ -308,8 +359,10 @@ def test_opening_ordinary_labels_says_nothing(make_store, notifications):
 
 
 def test_scene_widget_says_it_too(
-    make_store, make_napari_viewer, notifications
-):
+    make_store: Callable[..., Path],
+    make_napari_viewer: Callable[..., Viewer],
+    notifications: Callable[..., list[str]],
+) -> None:
     path = make_store({'nuclei': (LABELS, _one_color())})
     widget = nImageSceneWidget(make_napari_viewer(), path, nImage(path))
     notification_count = len(notifications())
@@ -320,7 +373,9 @@ def test_scene_widget_says_it_too(
     assert 'one color' in message
 
 
-def test_a_bad_label_does_not_stop_the_rest(make_store, caplog):
+def test_a_bad_label_does_not_stop_the_rest(
+    make_store: Callable[..., Path], caplog: pytest.LogCaptureFixture
+) -> None:
     path = make_store(
         {
             'cells': (LABELS, {}),
@@ -337,7 +392,9 @@ def test_a_bad_label_does_not_stop_the_rest(make_store, caplog):
     assert 'must be integers' in caplog.text
 
 
-def test_a_damaged_label_does_not_stop_the_rest(make_store, caplog):
+def test_a_damaged_label_does_not_stop_the_rest(
+    make_store: Callable[..., Path], caplog: pytest.LogCaptureFixture
+) -> None:
     path = make_store({'broken': (LABELS, {}), 'nuclei': (LABELS, {})})
     for chunk in (path / 'labels' / 'broken' / '0' / 'c').rglob('*'):
         if chunk.is_file():
@@ -351,8 +408,10 @@ def test_a_damaged_label_does_not_stop_the_rest(make_store, caplog):
 
 @pytest.mark.parametrize('problem', ['missing', 'damaged'])
 def test_opening_warns_once_about_skipped_labels(
-    make_store, notifications, problem
-):
+    make_store: Callable[..., Path],
+    notifications: Callable[..., list[str]],
+    problem: str,
+) -> None:
     names = ['a', 'b']
     stored = {} if problem == 'missing' else dict.fromkeys(names, (LABELS, {}))
     path = make_store(
@@ -362,7 +421,7 @@ def test_opening_warns_once_about_skipped_labels(
         if chunk.is_file():
             chunk.write_bytes(b'not a chunk')
 
-    layers = napari_reader_function(path)
+    layers: list[Any] = napari_reader_function(path)
 
     assert [kind for _, _, kind in layers] == ['image', 'image', 'labels']
     assert notifications('warning') == [
