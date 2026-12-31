@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import logging
 from functools import partial
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
-    from napari.types import LayerDataTuple, PathLike, ReaderFunction
+    from collections.abc import Callable
+
+    from napari.types import LayerDataTuple, PathLike
 
     from .nimage import nImage
 
@@ -16,7 +18,7 @@ def napari_get_reader(
     path: PathLike,
     open_first_scene_only: bool | None = None,
     open_all_scenes: bool | None = None,
-) -> ReaderFunction | None:
+) -> Callable[[PathLike], list[LayerDataTuple]]:
     """Get the appropriate reader function for a single given path.
 
     Parameters
@@ -34,7 +36,7 @@ def napari_get_reader(
 
     Returns
     -------
-    ReaderFunction
+    callable
         The reader function for the given path
     """
 
@@ -67,7 +69,7 @@ def napari_reader_function(
     path: PathLike,
     open_first_scene_only: bool = False,
     open_all_scenes: bool = False,
-) -> list[LayerDataTuple] | None:
+) -> list[LayerDataTuple]:
     """
     Read a file using bioio.
 
@@ -101,7 +103,7 @@ def napari_reader_function(
         # Try to open plugin installer widget
         # If no viewer available, this will re-raise
         _open_plugin_installer(path)
-        return [(None,)]  # type: ignore[return-value]
+        return _no_layers()
 
     logger.info('Bioio: Reading file with %d scenes', len(img.scenes))
 
@@ -114,7 +116,7 @@ def napari_reader_function(
     # open all scenes as layers
     if open_all_scenes:
         layer_list = []
-        notes = []
+        notes: list[str] = []
         for scene in img.scenes:
             img.set_scene(scene)
             layer_list.extend(img.get_layer_data_tuples())
@@ -124,7 +126,12 @@ def napari_reader_function(
 
     # else: open scene widget
     _open_scene_container(path=path, img=img)
-    return [(None,)]  # type: ignore[return-value]
+    return _no_layers()
+
+
+def _no_layers() -> list[LayerDataTuple]:
+    """npe2's way to say that the file was read, but adds no layer."""
+    return [cast('LayerDataTuple', (None,))]
 
 
 def _show_notes(notes: list[str]) -> None:
