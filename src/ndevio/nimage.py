@@ -498,8 +498,10 @@ class nImage(BioImage):
         metadata = self._resolved_metadata.metadata
         # Only OME-Zarr readers give a zarr group's metadata, with attributes.
         attrs = getattr(metadata['raw_image_metadata'], 'attributes', None)
-        return display_from_omero(attrs, self.dtype) or display_from_ome(
-            metadata.get('ome_metadata'), self.current_scene_index
+        return display_from_omero(
+            attrs, self.dtype, self._notes
+        ) or display_from_ome(
+            metadata.get('ome_metadata'), self.current_scene_index, self._notes
         )
 
     def get_layer_data_tuples(
@@ -561,12 +563,12 @@ class nImage(BioImage):
 
         """
         self._notes = []
-        return [
-            *self._channel_layer_tuples(
-                layer_type, channel_types, channel_kwargs
-            ),
-            *self._label_layer_tuples(),
-        ]
+        channels = self._channel_layer_tuples(
+            layer_type, channel_types, channel_kwargs
+        )
+        if all(kwargs.get('visible') is False for _, kwargs, _ in channels):
+            self._notes.append('Every channel is stored as hidden.')
+        return [*channels, *self._label_layer_tuples()]
 
     def _label_layer_tuples(self) -> list[LayerDataTuple]:
         """Labels layers for the label images inside an OME-Zarr image."""

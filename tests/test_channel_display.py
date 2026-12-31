@@ -8,6 +8,7 @@ import zarr
 from bioio_ome_tiff.writers import OmeTiffWriter
 
 from ndevio import nImage
+from ndevio._napari_reader import napari_reader_function
 
 CYCLE = ['cyan', 'magenta', 'yellow']
 RGB = ['FF0000', '00FF00', '0000FF']
@@ -246,3 +247,61 @@ def test_ome_tiff_colors_follow_the_scene(tmp_path):
 
     ((_, kwargs, _),) = img.get_layer_data_tuples()
     assert kwargs['colormap'] == '#0000ff'
+
+
+def test_opening_says_when_black_is_replaced_or_all_is_hidden(make_store):
+    channels = [
+        {'color': c, 'active': False} for c in ('000000', '00FF00', '0000FF')
+    ]
+    img = nImage(make_store(channels))
+
+    img.get_layer_data_tuples()
+
+    black, hidden = img._notes
+    assert 'stored as black' in black
+    assert 'stored as hidden' in hidden
+
+
+def _two_scenes(tmp_path):
+    """Only the first scene has a black channel."""
+    path = tmp_path / 'scenes.ome.tiff'
+    OmeTiffWriter.save(
+        [np.ones((1, 8, 8), 'uint16')] * 2,
+        path,
+        dim_order=['CYX', 'CYX'],
+        channel_colors=[[[0, 0, 0]], [[0, 0, 255]]],
+    )
+    return path
+
+
+def test_notes_are_about_the_layers_made_last(tmp_path):
+    img = nImage(_two_scenes(tmp_path))
+    img.get_layer_data_tuples()
+    assert len(img._notes) == 1
+
+    img.set_scene(1)
+    img.get_layer_data_tuples()
+
+    assert img._notes == []
+
+
+def test_opening_all_scenes_keeps_the_notes_of_each(tmp_path, monkeypatch):
+    shown = []
+    monkeypatch.setattr('ndevio._napari_reader._show_notes', shown.extend)
+
+    layers = napari_reader_function(
+        _two_scenes(tmp_path), open_all_scenes=True
+    )
+
+    assert len(layers) == 2
+    (note,) = shown
+    assert 'stored as black' in note
+
+
+def test_opening_says_nothing_about_ordinary_channels(make_store):
+    channels = [{'color': c, 'active': c != '00FF00'} for c in RGB]
+    img = nImage(make_store(channels))
+
+    img.get_layer_data_tuples()
+
+    assert img._notes == []
