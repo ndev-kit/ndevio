@@ -127,7 +127,6 @@ project-includes = ["src", "scripts", "tests"]
 project-excludes = [
     "src/ndevio/_version.py",
     "src/ndevio/widgets/_utilities_container.py",
-    "tests/test_utils/test_helpers.py",
     "tests/test_utils/test_layer_utils.py",
     "tests/test_version.py",
     "tests/test_widgets/test_plugin_installer_widget.py",

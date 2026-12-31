@@ -1,8 +1,12 @@
 """Tests for ndevio.helpers module."""
 
+from __future__ import annotations
+
+from pathlib import Path
+
 import numpy as np
 import pytest
-from bioio.writers import OmeTiffWriter
+from bioio_ome_tiff.writers import OmeTiffWriter
 
 from ndevio import nImage
 from ndevio.utils.helpers import (
@@ -18,7 +22,7 @@ from ndevio.utils.helpers import (
 class TestCheckForMissingFiles:
     """Tests for check_for_missing_files function."""
 
-    def test_no_missing_files_path(self, tmp_path):
+    def test_no_missing_files_path(self, tmp_path: Path) -> None:
         """Test when all files exist using Path objects."""
         directory = tmp_path / 'test_dir'
         directory.mkdir()
@@ -30,7 +34,7 @@ class TestCheckForMissingFiles:
         missing = check_for_missing_files([file1, file2], directory)
         assert missing == []
 
-    def test_missing_file_path(self, tmp_path):
+    def test_missing_file_path(self, tmp_path: Path) -> None:
         """Test detecting missing files using Path objects."""
         directory = tmp_path / 'test_dir'
         directory.mkdir()
@@ -41,7 +45,7 @@ class TestCheckForMissingFiles:
         missing = check_for_missing_files([file1, file3], directory)
         assert missing == [('file3.txt', 'test_dir')]
 
-    def test_missing_file_str(self, tmp_path):
+    def test_missing_file_str(self, tmp_path: Path) -> None:
         """Test with string file names."""
         directory = tmp_path / 'test_dir'
         directory.mkdir()
@@ -57,19 +61,21 @@ class TestCheckForMissingFiles:
 class TestCreateIdString:
     """Tests for create_id_string function."""
 
-    def test_basic_id_string(self):
+    def test_basic_id_string(self) -> None:
         """Test basic ID string creation from numpy array."""
         img = nImage(np.random.random((2, 2)))
         id_string = create_id_string(img, 'test_id')
         assert id_string == 'test_id__0__Image:0'
 
-    def test_none_identifier(self):
+    def test_none_identifier(self) -> None:
         """Test with None identifier."""
         img = nImage(np.random.random((2, 2)))
+        # Not what the type says, but it works.
+        # pyrefly: ignore[bad-argument-type]
         id_string = create_id_string(img, None)
         assert id_string == 'None__0__Image:0'
 
-    def test_with_ome_metadata_name(self, tmp_path):
+    def test_with_ome_metadata_name(self, tmp_path: Path) -> None:
         """Test that OmeTiffWriter image_name is used in ID string."""
         OmeTiffWriter.save(
             data=np.random.random((2, 2)),
@@ -87,7 +93,7 @@ class TestCreateIdString:
 class TestGetChannelNames:
     """Tests for get_channel_names function."""
 
-    def test_multichannel_image(self, resources_dir):
+    def test_multichannel_image(self, resources_dir: Path) -> None:
         """Test getting channel names from multichannel image."""
         # Use the legacy tiff which has channel names
         file = resources_dir / 'cells3d2ch_legacy.tiff'
@@ -97,7 +103,7 @@ class TestGetChannelNames:
             assert isinstance(names, list)
             assert all(isinstance(n, str) for n in names)
 
-    def test_rgb_image(self, resources_dir):
+    def test_rgb_image(self, resources_dir: Path) -> None:
         """Test that RGB images return red, green, blue."""
         file = resources_dir / 'RGB_bad_metadata.tiff'
         if file.exists():
@@ -110,7 +116,7 @@ class TestGetChannelNames:
 class TestGetDirectoryAndFiles:
     """Tests for get_directory_and_files function."""
 
-    def test_default_pattern(self, tmp_path):
+    def test_default_pattern(self, tmp_path: Path) -> None:
         """Test with default pattern finding image files."""
         # Create test files
         (tmp_path / 'image1.tif').write_bytes(b'fake')
@@ -125,7 +131,7 @@ class TestGetDirectoryAndFiles:
         assert 'image2.tiff' in file_names
         assert 'data.csv' not in file_names
 
-    def test_custom_pattern(self, tmp_path):
+    def test_custom_pattern(self, tmp_path: Path) -> None:
         """Test with custom file pattern."""
         (tmp_path / 'data1.csv').write_text('a,b')
         (tmp_path / 'data2.csv').write_text('c,d')
@@ -136,13 +142,13 @@ class TestGetDirectoryAndFiles:
         assert len(files) == 2
         assert all(f.suffix == '.csv' for f in files)
 
-    def test_none_directory(self):
+    def test_none_directory(self) -> None:
         """Test with None directory returns empty results."""
         directory, files = get_directory_and_files(None)
         assert directory is None
         assert files == []
 
-    def test_nonexistent_directory(self, tmp_path):
+    def test_nonexistent_directory(self, tmp_path: Path) -> None:
         """Test that nonexistent directory raises FileNotFoundError."""
         nonexistent = tmp_path / 'does_not_exist'
         with pytest.raises(FileNotFoundError):
@@ -152,7 +158,7 @@ class TestGetDirectoryAndFiles:
 class TestGetSqueezedDimOrder:
     """Tests for get_squeezed_dim_order function."""
 
-    def test_3d_image(self):
+    def test_3d_image(self) -> None:
         """Test squeezed dims for 3D image."""
         # Create a TCZYX image with Z > 1
         data = np.random.random((1, 2, 5, 10, 10))  # T=1, C=2, Z=5, Y=10, X=10
@@ -165,7 +171,7 @@ class TestGetSqueezedDimOrder:
         assert 'C' not in dims
         assert 'T' not in dims
 
-    def test_2d_image(self):
+    def test_2d_image(self) -> None:
         """Test squeezed dims for 2D image."""
         data = np.random.random((10, 10))
         img = nImage(data)
@@ -177,36 +183,36 @@ class TestGetSqueezedDimOrder:
 class TestElideString:
     """Tests for elide_string function."""
 
-    def test_short_string_unchanged(self):
+    def test_short_string_unchanged(self) -> None:
         """Test that short strings are not modified."""
         assert elide_string('short', 10) == 'short'
         assert elide_string('short', 6) == 'short'
 
-    def test_exact_length_unchanged(self):
+    def test_exact_length_unchanged(self) -> None:
         """Test that strings at max length are not modified."""
         assert elide_string('exactly15chars', 15) == 'exactly15chars'
 
-    def test_middle_elision(self):
+    def test_middle_elision(self) -> None:
         """Test middle elision (default)."""
         assert elide_string('thisisaverylongstring', 10) == 'thi...ing'
         assert elide_string('thisisaverylongstring', 15) == 'thisis...string'
 
-    def test_start_elision(self):
+    def test_start_elision(self) -> None:
         """Test start elision."""
         assert (
             elide_string('thisisaverylongstring', 10, 'start') == '...gstring'
         )
 
-    def test_end_elision(self):
+    def test_end_elision(self) -> None:
         """Test end elision."""
         assert elide_string('thisisaverylongstring', 10, 'end') == 'thisisa...'
 
-    def test_very_small_max_length(self):
+    def test_very_small_max_length(self) -> None:
         """Test with max_length <= 5 truncates without ellipsis."""
         assert elide_string('thisisaverylongstring', 3) == 'thi'
         assert elide_string('thisisaverylongstring', 5) == 'thisi'
 
-    def test_invalid_location(self):
+    def test_invalid_location(self) -> None:
         """Test that invalid location raises ValueError."""
         with pytest.raises(
             ValueError,
@@ -214,7 +220,7 @@ class TestElideString:
         ):
             elide_string('thisisaverylongstring', 10, 'invalid')
 
-    def test_edge_cases(self):
+    def test_edge_cases(self) -> None:
         """Test edge cases."""
         assert elide_string('', 10) == ''
         assert elide_string('a', 1) == 'a'
