@@ -40,12 +40,13 @@ _UNCHOSEN_WINDOWS = {
 
 
 def display_from_omero(
-    attrs: Mapping[str, Any] | None, dtype: Any
+    attrs: Mapping[str, Any] | None, dtype: Any, notes: list[str]
 ) -> tuple[dict[str, Any], ...]:
     """Napari layer kwargs per channel, from an OME-Zarr group's attributes.
 
     Each dict holds only what the store states: ``colormap``,
     ``contrast_limits`` and ``visible``.  Empty without an ``omero`` block.
+    A stored colour that is not used is explained in *notes*.
     """
     if not isinstance(attrs, Mapping):
         return ()
@@ -58,7 +59,7 @@ def display_from_omero(
 
     channels = [ch if isinstance(ch, Mapping) else {} for ch in channels]
     colors = [_hex_color(ch.get('color')) for ch in channels]
-    display = _with_colors(colors)
+    display = _with_colors(colors, notes)
     for kwargs, channel in zip(display, channels, strict=True):
         limits = _window_limits(channel.get('window'))
         # A photo keeps its full range: stretching red, green and blue
@@ -72,7 +73,7 @@ def display_from_omero(
 
 
 def display_from_ome(
-    ome: OME | None, scene_index: int
+    ome: OME | None, scene_index: int, notes: list[str]
 ) -> tuple[dict[str, Any], ...]:
     """Napari layer kwargs per channel, from the OME channel colours."""
     if ome is None or scene_index >= len(ome.images):
@@ -83,12 +84,15 @@ def display_from_ome(
             [
                 '#{:02x}{:02x}{:02x}'.format(*ch.color.as_rgb_tuple()[:3])
                 for ch in channels
-            ]
+            ],
+            notes,
         )
     )
 
 
-def _with_colors(colors: list[str | None]) -> list[dict[str, Any]]:
+def _with_colors(
+    colors: list[str | None], notes: list[str]
+) -> list[dict[str, Any]]:
     """One dict per channel.  White on all of them means nobody chose.
 
     Neither does black on any: napari would draw it as an inverted gray, whose
@@ -96,6 +100,8 @@ def _with_colors(colors: list[str | None]) -> list[dict[str, Any]]:
     """
     if all(color == _WHITE for color in colors):
         return [{} for _ in colors]
+    if _BLACK in colors:
+        notes.append('Channels stored as black use a default color.')
     return [
         {'colormap': color} if color and color != _BLACK else {}
         for color in colors
