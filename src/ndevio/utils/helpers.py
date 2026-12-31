@@ -1,10 +1,9 @@
 """
 Helper functions for file handling and image processing.
 
-Note
-----
-This is a legacy module that will be refactored in the future.
-It should not be considered stable API.
+.. deprecated:: 0.11
+    This module will be removed in a later release. Each function's warning
+    says what to use instead.
 
 Functions
 ---------
@@ -18,6 +17,7 @@ elide_string : Elide a string if it exceeds the specified length.
 
 from __future__ import annotations
 
+import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -36,6 +36,16 @@ __all__ = [
     'get_directory_and_files',
     'get_squeezed_dim_order',
 ]
+
+
+def _warn_deprecated(name: str, instead: str) -> None:
+    """Warn whoever called the public function that calls this."""
+    warnings.warn(
+        f'ndevio.helpers.{name} is deprecated since ndevio 0.11 and will be '
+        f'removed in a later release. {instead}',
+        DeprecationWarning,
+        stacklevel=3,
+    )
 
 
 def get_directory_and_files(
@@ -62,6 +72,11 @@ def get_directory_and_files(
         A tuple containing the directory path and a list of file paths.
 
     """
+    _warn_deprecated(
+        'get_directory_and_files',
+        'Use nbatch.discover_files instead, with patterns such as "*.tif". '
+        'It raises an error when it finds no files.',
+    )
     if pattern is None:
         pattern = [
             'tif',
@@ -120,6 +135,10 @@ def get_channel_names(img: nImage | BioImage) -> list[str]:
         The channel names.
 
     """
+    _warn_deprecated(
+        'get_channel_names',
+        'Use img.get_channel_names() instead, where img is an nImage.',
+    )
     return _image_info.channel_names(img)
 
 
@@ -143,6 +162,10 @@ def get_squeezed_dim_order(
         A string containing the squeezed dimensions.
 
     """
+    _warn_deprecated(
+        'get_squeezed_dim_order',
+        'Use img.get_squeezed_dim_order() instead, where img is an nImage.',
+    )
     return _image_info.squeezed_dim_order(img, skip_dims)
 
 
@@ -168,6 +191,10 @@ def create_id_string(img: nImage | BioImage, identifier: str) -> str:
     'test__0__Scene:0'
 
     """
+    _warn_deprecated(
+        'create_id_string',
+        'Use img.create_id_string(identifier) instead, where img is an nImage.',
+    )
     return _image_info.id_string(img, identifier)
 
 
@@ -190,6 +217,7 @@ def check_for_missing_files(
         List of tuples containing (file_name, directory_name) for missing files.
 
     """
+    _warn_deprecated('check_for_missing_files', 'There is no replacement.')
     missing_files = []
     for file in files:
         for directory in directories:
@@ -232,6 +260,7 @@ def elide_string(
         If location is not 'start', 'middle', or 'end'.
 
     """
+    _warn_deprecated('elide_string', 'There is no replacement.')
     # If the string is already shorter than the max length, return it
     if len(input_string) <= max_length:
         return input_string

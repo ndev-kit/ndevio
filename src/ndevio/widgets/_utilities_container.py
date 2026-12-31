@@ -29,15 +29,14 @@ from magicgui.widgets import (
 )
 
 from ndevio._settings import get_ndevio_settings
-from ndevio.utils import helpers
 
 if TYPE_CHECKING:
     import napari
-    from bioio import BioImage
     from bioio_base.types import PhysicalPixelSizes
     from napari.layers import Layer
     from nbatch import BatchContext
 
+    from ndevio.nimage import nImage
     from ndevio.utils._layer_types import SavedLayerType
 
 
@@ -263,7 +262,7 @@ def extract_and_save_scenes_ome_tiff(
         img.set_scene(scene)
 
         # Create ID string for this scene
-        image_id = helpers.create_id_string(img, base_save_name)
+        image_id = img.create_id_string(base_save_name)
         save_path = save_directory / f'{image_id}.tiff'
 
         save_ome_tiff(
@@ -702,7 +701,7 @@ class UtilitiesContainer(ScrollableContainer[Widget]):
 
     def _update_metadata_from_Image(
         self,
-        img: BioImage,
+        img: nImage,
         update_channel_names: bool = True,
         update_scale: bool = True,
     ) -> None:
@@ -711,12 +710,12 @@ class UtilitiesContainer(ScrollableContainer[Widget]):
         self._dim_shape.value = dims.group(1) if dims else ''
         self._num_scenes_label.value = str(len(img.scenes))
 
-        self._squeezed_dims_order = helpers.get_squeezed_dim_order(img)
+        self._squeezed_dims_order = img.get_squeezed_dim_order()
         dims_tuple = tuple(d for d in self._squeezed_dims_order)
         self._squeezed_dims = img.dims[dims_tuple]
 
         if update_channel_names:
-            self._channel_names.value = repr(helpers.get_channel_names(img))
+            self._channel_names.value = repr(img.get_channel_names())
         if update_scale:
             self._scale_tuple.value = (
                 img.physical_pixel_sizes.Z or 1,
@@ -814,9 +813,7 @@ class UtilitiesContainer(ScrollableContainer[Widget]):
 
         img = nImage(next_files[0])
 
-        self._save_name.value = helpers.create_id_string(
-            img, next_files[0].stem
-        )
+        self._save_name.value = img.create_id_string(next_files[0].stem)
         self._files.value = tuple(next_files)
 
         self.update_metadata_on_file_select()
@@ -965,7 +962,7 @@ class UtilitiesContainer(ScrollableContainer[Widget]):
             files = all_files[i : i + num_files]
             if len(files) == num_files:
                 img = nImage(files[0])
-                save_name = helpers.create_id_string(img, files[0].stem)
+                save_name = img.create_id_string(files[0].stem)
                 file_sets.append((files, save_name))
 
         return file_sets
