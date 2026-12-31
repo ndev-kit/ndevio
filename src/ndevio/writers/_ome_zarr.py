@@ -24,6 +24,9 @@ place for several without an image, so those are stacked as the channels of
 the root image.  An ``ndevio`` attribute records the layer type of each
 channel, so that nImage doesn't guess it from the names.
 
+Labels layers saved to a store that holds an image are added to it, in the
+store's own version (NGFF 0.4 or 0.5).
+
 Data is written chunk by chunk through dask.  To convert files, use
 bioio-conversion (https://github.com/bioio-devs/bioio-conversion), which
 writes the same layout.
@@ -35,25 +38,32 @@ import logging
 import re
 import shutil
 import uuid
-from collections.abc import Iterable, Iterator, Mapping
+import warnings
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from ..utils._zarr_labels import ome_attrs, open_multiscale
 from ._layers import (
     LayerSaveSpec,
     SaveNormalizationError,
     normalize_layer_data,
+    validate_compatible_layers,
 )
 
 if TYPE_CHECKING:
     import dask.array as da
+    import zarr
     from bioio_ome_zarr.writers import OMEZarrWriter
 
 logger = logging.getLogger(__name__)
 
-NGFF_VERSION = '0.5'
+# The NGFF version that goes with each Zarr format.
+NGFF_VERSIONS = {2: '0.4', 3: '0.5'}
 LABELS_GROUP = 'labels'
 
 # The root attribute that records layer types NGFF has no word for.
@@ -72,6 +82,10 @@ def write_layers_to_ome_zarr(
 ) -> list[str]:
     """Write napari image and labels layers to one OME-Zarr store.
 
+    Labels layers alone, saved to a store that holds an image, are added to
+    that store: the image and the other labels stay as they are.  Anything
+    else is written as a whole store.
+
     Parameters
     ----------
     path : str
@@ -80,15 +94,18 @@ def write_layers_to_ome_zarr(
         napari's FullLayerData tuples, as napari hands them to a writer or
         as ``Layer.as_layer_data_tuple()`` returns them.  Image layers must
         share axes, scale, units and number of levels; labels layers must
-        have the image's axes and level-0 shape.
+        have the image's axes and level-0 shape.  Labels added to a store
+        must also have the image's scale; they may leave out its axes of
+        size 1, and get its units and levels.
     overwrite : bool
         Replace a store that is already there, once the new one is
         complete.  The whole store goes, including images and labels that
-        are not in *layer_data*.  Without it, and always for a folder that
-        is not a Zarr store, ``FileExistsError`` is raised.  A store that a
-        layer still loads its data from is never replaced either, nor is
-        one with several images (bioformats2raw or a plate), and labels
-        layers alone never replace a store that holds an image.
+        are not in *layer_data*.  When labels are added to a store, only
+        labels of the same name are replaced; new names don't need it.
+        Without it, and always for a folder that is not a Zarr store,
+        ``FileExistsError`` is raised.  Data that a layer in *layer_data*
+        still loads from the store is never replaced either, nor is a store
+        with several images (bioformats2raw or a plate).
 
     Returns
     -------
@@ -97,6 +114,7 @@ def write_layers_to_ome_zarr(
 
     """
     specs = normalize_layer_data(layer_data)
+    only_labels = all(spec.layer_type == 'labels' for spec in specs)
     if re.match(r'^[a-z0-9]+://', str(path)):
         raise SaveNormalizationError(
             f'Save to a local folder: OME-Zarr is not written to {path}.'
@@ -108,26 +126,29 @@ def write_layers_to_ome_zarr(
             raise FileExistsError(f'{path} exists and is not a Zarr store.')
         if _holds_several_images(target):
             raise FileExistsError(
-                f'Save under another name: {path} holds several images, '
+                f'From Python, save labels to one image inside: {path} holds '
+                f'several images, such as {target.name}/0, or '
+                f'{target.name}/A/1/0 in a plate.'
+                if only_labels
+                else f'Save under another name: {path} holds several images, '
                 'which saving would delete.'
             )
-        only_labels = all(spec.layer_type == 'labels' for spec in specs)
         if only_labels and _holds_an_image(target):
-            raise FileExistsError(
-                f'Save under another name: {path} holds an image, which '
-                'saving only labels would delete.'
-            )
+            _add_labels(target, specs, overwrite)
+            return [str(path)]
         if not overwrite:
-            raise FileExistsError(
-                f'Save under another name: {path} already exists. From '
-                'Python, overwrite=True replaces it, with everything in it.'
+            has_labels = any(spec.layer_type == 'labels' for spec in specs)
+            advice = (
+                'Save only the labels to add them, or use a new name'
+                if has_labels and _holds_an_image(target)
+                else 'Save under another name'
             )
-        for spec in specs:
-            if any(_reads_from(level, target) for level in spec.data_levels):
-                raise FileExistsError(
-                    f'Save under another name: {spec.name!r} still loads '
-                    f'its data from {path}.'
-                )
+            raise FileExistsError(
+                f'{advice}: {path} already exists. From Python, '
+                'overwrite=True replaces it, with everything in it.'
+            )
+        _refuse_if_read_from(target, specs)
+    validate_compatible_layers(specs)
     _write_and_replace(target, specs)
     return [str(path)]
 
@@ -135,7 +156,7 @@ def write_layers_to_ome_zarr(
 def napari_write_ome_zarr(
     path: str, layer_data: list[tuple[Any, dict[str, Any], str]]
 ) -> list[str]:
-    """Save from napari, which never replaces a store.
+    """Save from napari, which never replaces a store, or labels in it.
 
     A store is a folder, so a save dialog may not ask before it is replaced,
     and it can hold images and labels that aren't in the viewer.
@@ -147,29 +168,185 @@ def napari_write_ome_zarr(
 
 
 def _write_and_replace(path: Path, specs: list[LayerSaveSpec]) -> None:
-    """Write next to *path*, then swap the finished store in.
-
-    A save that fails leaves the old store as it was.
-    """
+    """Write next to *path*, then swap the finished store in."""
     path.parent.mkdir(parents=True, exist_ok=True)
+    with _staging(path) as (new, old):
+        _write_specs(str(new), specs, image_name=path.stem)
+        _swap_in([(new, path, old)])
+
+
+def _add_labels(
+    path: Path, specs: list[LayerSaveSpec], replace_labels: bool
+) -> None:
+    """Add labels to the image at *path*, whose own files don't change.
+
+    They are written next to the store and moved in when complete.
+    """
+    import zarr
+
+    root = zarr.open_group(str(path), mode='r', use_consolidated=False)
+    zarr_format = root.metadata.zarr_format
+    ome = ome_attrs(root)
+    version = ome.get('version') or ome['multiscales'][0].get('version')
+    if version != NGFF_VERSIONS[zarr_format]:
+        raise SaveNormalizationError(
+            'Labels can only be added to OME-Zarr 0.4 and 0.5: '
+            f'{path} is version {version} (Zarr v{zarr_format}).'
+        )
+    specs, level_shapes = _fit_to_image(specs, root)
+
+    labels = path / LABELS_GROUP
+    folders = _label_folders([spec.name for spec in specs])
+    taken = _taken_names(root, labels, folders)
+    if taken and not (replace_labels and taken <= set(folders)):
+        raise FileExistsError(
+            f'Rename the layer: {", ".join(sorted(taken))} is already in '
+            f'{path}. From Python, overwrite=True replaces labels of exactly '
+            'the same name.'
+        )
+    for name in taken:
+        _refuse_if_read_from(labels / name, specs)
+
+    with _staging(path) as (new, old):
+        new.mkdir()
+        for file in ('zarr.json', '.zgroup', '.zattrs'):
+            if (labels / file).exists():
+                shutil.copy(labels / file, new)
+        group = zarr.open_group(str(new), mode='a', zarr_format=zarr_format)
+        _write_labels(group, specs, folders, level_shapes)
+
+        moves = [(new, labels, old)]
+        if labels.exists():
+            old.mkdir()
+            # The list of names goes last, when all that it names is there.
+            parts = sorted(new.iterdir(), key=Path.is_file)
+            moves = [(p, labels / p.name, old / p.name) for p in parts]
+        _swap_in(moves, finish=lambda: _renew_consolidated(path))
+
+
+def _fit_to_image(
+    specs: list[LayerSaveSpec], root: zarr.Group
+) -> tuple[list[LayerSaveSpec], list[tuple[int, ...]]]:
+    """The labels with every axis of the stored image but C, and its levels.
+
+    nImage drops axes of size 1, so labels drawn on its layers lack them.
+    """
+    arrays, *axes = open_multiscale(root)
+    keep = [i for i, dim in enumerate(axes[0]) if dim != 'C']
+    dims, scale, units = (tuple(axis[i] for i in keep) for axis in axes)
+    level_shapes = [tuple(array.shape[i] for i in keep) for array in arrays]
+    shape = level_shapes[0]
+
+    fitted = []
+    for spec in specs:
+        data = _lazy(spec.data_levels[0])
+        here = [i for i, size in enumerate(data.shape) if size > 1]
+        there = [i for i, size in enumerate(shape) if size > 1]
+        if [(spec.axis_labels[i], data.shape[i]) for i in here] != [
+            (dims[i], shape[i]) for i in there
+        ]:
+            raise SaveNormalizationError(
+                f'Labels {spec.name!r} must have the same axes and shape as '
+                f'the stored image: {spec.axis_labels} {data.shape} vs '
+                f'{dims} {shape}.'
+            )
+        if not np.allclose(
+            [spec.scale[i] for i in here],
+            [scale[i] for i in there],
+            rtol=1e-4,
+            atol=0,
+        ):
+            raise SaveNormalizationError(
+                f'Labels {spec.name!r} must have the same scale as the '
+                f'stored image: {spec.axis_labels} {spec.scale} vs '
+                f'{dims} {scale}.'
+            )
+        fitted.append(
+            replace(
+                spec,
+                data_levels=(data.reshape(shape),),
+                axis_labels=dims,
+                scale=scale,
+                units=units,
+            )
+        )
+    return fitted, level_shapes
+
+
+def _taken_names(
+    root: zarr.Group, labels: Path, folders: list[str]
+) -> set[str]:
+    """What the store already has under the names in *folders*.
+
+    Case is ignored: Windows and macOS would mix up ``Cells`` and ``cells``.
+    """
+    stored = {part.name for part in labels.glob('*')}
+    if LABELS_GROUP in root:
+        stored.update(ome_attrs(root[LABELS_GROUP]).get('labels') or ())
+    wanted = {folder.lower() for folder in folders}
+    return {name for name in stored if name.lower() in wanted}
+
+
+def _renew_consolidated(path: Path) -> None:
+    """Update the copy of all metadata that some stores keep at their root.
+
+    Readers trust the copy, so they would not see the new labels.
+    """
+    import zarr
+
+    root = zarr.open_group(str(path), mode='r')
+    if root.metadata.consolidated_metadata is not None:
+        with warnings.catch_warnings():
+            # zarr warns that v3 doesn't define it, but this store has it.
+            warnings.simplefilter('ignore')
+            zarr.consolidate_metadata(str(path))
+
+
+@contextmanager
+def _staging(path: Path) -> Iterator[tuple[Path, Path]]:
+    """Paths next to *path* for new data, and for what it replaces.
+
+    Both are deleted at the end, but not old data that couldn't be put back.
+    """
     staging = path.parent / f'.{uuid.uuid4().hex[:8]}.tmp'
-    staging.mkdir()
     new, old = staging / 'new', staging / 'old'
     try:
-        _write_specs(str(new), specs, image_name=path.stem)
-        if path.exists():
-            path.rename(old)
-        try:
-            new.rename(path)
-        except OSError:
-            if old.exists():
-                old.rename(path)
-            raise
-    finally:
-        if old.exists() and not path.exists():
+        staging.mkdir()
+        yield new, old
+    except BaseException as e:
+        if any(old.glob('*')):
             logger.error('Could not put %s back. It is in %s', path, old)
         else:
             shutil.rmtree(staging, ignore_errors=True)
+        if isinstance(e, PermissionError):
+            raise PermissionError(
+                f'Read-only or in use: cannot write to {path}.'
+            ) from e
+        raise
+    shutil.rmtree(staging, ignore_errors=True)
+
+
+def _swap_in(
+    moves: list[tuple[Path, Path, Path]],
+    finish: Callable[[], None] = lambda: None,
+) -> None:
+    """Move each *new* to *place*, and what was there to *old*.
+
+    An error, also one in *finish*, moves everything back.
+    """
+    try:
+        for new, place, old in moves:
+            if place.exists():
+                place.rename(old)
+            new.rename(place)
+        finish()
+    except BaseException:
+        for new, place, old in reversed(moves):
+            if not new.exists():
+                place.rename(new)
+            if old.exists():
+                old.rename(place)
+        raise
 
 
 def _is_zarr(path: Path) -> bool:
@@ -207,6 +384,15 @@ def _holds_an_image(path: Path) -> bool:
         set(ours.get('layer_types', ())) == {'labels'}
     )
     return 'multiscales' in ome and not is_labels
+
+
+def _refuse_if_read_from(folder: Path, specs: list[LayerSaveSpec]) -> None:
+    for spec in specs:
+        if any(_reads_from(level, folder) for level in spec.data_levels):
+            raise FileExistsError(
+                f'Save under another name: {spec.name!r} still loads '
+                f'its data from {folder}.'
+            )
 
 
 def _reads_from(level: Any, folder: Path) -> bool:
@@ -267,19 +453,38 @@ def _write_specs(
     }
     if label_specs:
         folders = _label_folders([s.name for s in label_specs])
-        root.require_group(LABELS_GROUP).attrs['ome'] = {
-            'version': NGFF_VERSION,
-            'labels': folders,
-        }
-        for spec, folder in zip(label_specs, folders, strict=True):
-            # The spec wants the image's levels.
-            data = _lazy_levels(spec)[0]
-            _write_label(
-                f'{path}/{LABELS_GROUP}/{folder}',
-                spec,
-                [_nearest(data, shape) for shape in level_shapes],
-                image='../../',
-            )
+        group = root.require_group(LABELS_GROUP)
+        _write_labels(group, label_specs, folders, level_shapes)
+
+
+def _write_labels(
+    group: zarr.Group,
+    specs: list[LayerSaveSpec],
+    folders: list[str],
+    level_shapes: list[tuple[int, ...]],
+) -> None:
+    """Write image-labels into a ``labels`` group and add them to its list."""
+    zarr_format = group.metadata.zarr_format
+    parent = Path(group.store.root, group.path)
+    for spec, folder in zip(specs, folders, strict=True):
+        # The spec wants the image's levels.
+        data = _lazy_levels(spec)[0]
+        _write_label(
+            str(parent / folder),
+            spec,
+            [_nearest(data, shape) for shape in level_shapes],
+            image='../../',
+            zarr_format=zarr_format,
+        )
+
+    names = list(ome_attrs(group).get('labels') or ())
+    names += [folder for folder in folders if folder not in names]
+    attrs = group.attrs.asdict()
+    ome = attrs
+    if zarr_format == 3:
+        ome = attrs.setdefault('ome', {'version': NGFF_VERSIONS[3]})
+    ome['labels'] = names
+    group.attrs.put(attrs)
 
 
 def _label_folders(names: list[str]) -> list[str]:
@@ -352,6 +557,7 @@ def _write_label(
     spec: LayerSaveSpec,
     levels: list[da.Array],
     image: str | None = None,
+    zarr_format: int = 3,
 ) -> None:
     """Write one image-label.  *image* is where its image is, if it has one."""
     import zarr
@@ -361,7 +567,7 @@ def _write_label(
         store=path,
         level_shapes=[level.shape for level in levels],
         dtype=levels[0].dtype,
-        zarr_format=3,
+        zarr_format=zarr_format,
         image_name=spec.name,
         axes_names=[a.lower() for a in spec.axis_labels],
         axes_units=list(spec.units),
@@ -369,7 +575,7 @@ def _write_label(
     )
     _write_levels(writer, levels)
 
-    image_label: dict[str, Any] = {'version': NGFF_VERSION}
+    image_label: dict[str, Any] = {'version': NGFF_VERSIONS[zarr_format]}
     if image:
         image_label['source'] = {'image': image}
     if spec.label_colors:
@@ -378,10 +584,11 @@ def _write_label(
             for value, rgba in sorted(spec.label_colors.items())
         ]
     group = zarr.open_group(path, mode='r+')
-    ome = dict(group.attrs.get('ome', {}))
+    attrs = group.attrs.asdict()
+    ome = attrs.get('ome', attrs)
     ome.pop('omero', None)  # a label image has no rendering channels
     ome['image-label'] = image_label
-    group.attrs['ome'] = ome
+    group.attrs.put(attrs)
 
 
 def _write_levels(writer: OMEZarrWriter, levels: list[da.Array]) -> None:
