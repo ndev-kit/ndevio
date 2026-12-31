@@ -85,10 +85,7 @@ class TestStoreLayout:
         assert ome['image-label']['source'] == {'image': '../../'}
         assert 'multiscales' in ome
         assert 'omero' not in ome
-        assert root.attrs['ndevio'] == {
-            'version': 1,
-            'layer_types': ['image'],
-        }
+        assert 'ndevio' not in root.attrs  # nothing that the spec can't say
 
     def test_overwrites_an_existing_store(self, tmp_path, stack, mask):
         path = tmp_path / 'a.ome.zarr'

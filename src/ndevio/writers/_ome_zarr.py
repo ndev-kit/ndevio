@@ -21,8 +21,7 @@ labels layers          ``labels/<name>``, an image-label with the image's
 
 One labels layer saved alone is an image-label at the root.  The spec has no
 place for several without an image, so those are stacked as the channels of
-the root image.  An ``ndevio`` attribute records the layer type of each
-channel, so that nImage doesn't guess it from the names.
+the root image.  An ``ndevio`` attribute then records that they are labels.
 
 Labels layers saved to a store that holds an image are added to it, in the
 store's own version (NGFF 0.4 or 0.5).
@@ -39,7 +38,7 @@ import re
 import shutil
 import uuid
 import warnings
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -51,6 +50,8 @@ from ..utils._zarr_labels import ome_attrs, open_multiscale
 from ._layers import (
     LayerSaveSpec,
     SaveNormalizationError,
+    graph_parts,
+    local_path,
     normalize_layer_data,
     validate_compatible_layers,
 )
@@ -115,11 +116,7 @@ def write_layers_to_ome_zarr(
     """
     specs = normalize_layer_data(layer_data)
     only_labels = all(spec.layer_type == 'labels' for spec in specs)
-    if re.match(r'^[a-z0-9]+://', str(path)):
-        raise SaveNormalizationError(
-            f'Save to a local folder: OME-Zarr is not written to {path}.'
-        )
-    target = Path(path)
+    target = local_path(path, 'OME-Zarr')
     is_empty_folder = target.is_dir() and not any(target.iterdir())
     if target.exists() and not is_empty_folder:
         if not _is_zarr(target):
@@ -402,8 +399,12 @@ def _reads_from(level: Any, folder: Path) -> bool:
     error: chunks that moved read as zeros.  Saving again would then write
     those zeros.
     """
+    import zarr
+
     folder = folder.resolve()
-    for array in _zarr_arrays(getattr(level, 'dask', level)):
+    for array in graph_parts(getattr(level, 'dask', level)):
+        if not isinstance(array, zarr.Array):
+            continue
         store = array.store
         root = getattr(store, 'root', None) or getattr(store, 'path', None)
         if root is not None:
@@ -411,25 +412,6 @@ def _reads_from(level: Any, folder: Path) -> bool:
             if folder in (location, *location.parents):
                 return True
     return False
-
-
-def _zarr_arrays(node: Any) -> Iterator[Any]:
-    """Every Zarr array in a dask graph, whoever made it and however."""
-    import zarr
-
-    if isinstance(node, zarr.Array):
-        yield node
-    elif isinstance(node, Mapping):
-        for child in node.values():
-            yield from _zarr_arrays(child)
-    elif isinstance(node, (list, tuple)):
-        for child in node:
-            yield from _zarr_arrays(child)
-    else:  # dask's own task types
-        for name in ('value', 'args', 'kwargs'):
-            child = getattr(node, name, None)
-            if isinstance(child, (zarr.Array, Mapping, list, tuple)):
-                yield from _zarr_arrays(child)
 
 
 def _write_specs(
@@ -447,10 +429,11 @@ def _write_specs(
     level_shapes = _write_root_image(path, root_specs, image_name)
 
     root = zarr.open_group(path, mode='r+')
-    root.attrs[NDEVIO_ATTR] = {
-        'version': NDEVIO_ATTR_VERSION,
-        'layer_types': [s.layer_type for s in root_specs],
-    }
+    if not images:
+        root.attrs[NDEVIO_ATTR] = {
+            'version': NDEVIO_ATTR_VERSION,
+            'layer_types': ['labels'] * len(labels),
+        }
     if label_specs:
         folders = _label_folders([s.name for s in label_specs])
         group = root.require_group(LABELS_GROUP)

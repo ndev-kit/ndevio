@@ -14,10 +14,8 @@ from .bioio_plugins._manager import raise_unsupported_with_suggestions
 from .utils._channel_display import display_from_ome, display_from_omero
 from .utils._colormap_utils import RGB
 from .utils._layer_metadata import LayerMetadata, build_layer_metadata
-from .utils._layer_utils import (
-    build_layer_tuple,
-    resolve_layer_type,
-)
+from .utils._layer_types import recorded_layer_types
+from .utils._layer_utils import build_layer_tuple
 from .utils._zarr_labels import (
     LABELS_SKIPPED,
     LabelImage,
@@ -540,22 +538,18 @@ class nImage(BioImage):
 
     @property
     def _recorded_layer_types(self) -> list[str]:
-        """Per channel, the layer type that the file records.
+        """Per channel, the type that the file records, else ``'image'``.
 
-        OME-Zarr can say that a whole image is labels, but not that one
-        channel is, and a guess from its name can be wrong.  So the writer
-        adds an ``ndevio`` attribute.
+        OME-Zarr has a word for a whole image of labels, but not for one
+        channel, so ndevio's writers record those.
         """
         if self._is_label_image:
             return ['labels'] * self.dims.C
-        ours = self._zarr_attrs.get('ndevio')
-        types = ours.get('layer_types') if isinstance(ours, dict) else None
-        if not isinstance(types, list) or not set(types) <= {
-            'image',
-            'labels',
-        }:
-            return []
-        return types
+        return recorded_layer_types(
+            self._resolved_metadata.metadata['raw_image_metadata'],
+            self.current_scene_index,
+            self.dims.C,
+        )
 
     def get_layer_data_tuples(
         self,
@@ -566,8 +560,9 @@ class nImage(BioImage):
         """Build layer data tuples for napari.
 
         Splits multichannel data into separate layers, each with appropriate
-        metadata. Automatically detects label layers from channel names
-        containing keywords like 'label', 'mask', 'segmentation'.
+        metadata. A channel is an image unless the file was saved by ndevio
+        as labels, or the arguments below say otherwise: bioio can't tell
+        labels from images.
 
         Label images stored inside an OME-Zarr image are added after the
         channels, as Labels layers.  The arguments below don't affect them.
@@ -577,10 +572,9 @@ class nImage(BioImage):
         layer_type : str, optional
             Override layer type for ALL channels. Valid values: 'image',
             'labels', 'shapes', 'points', 'surface', 'tracks', 'vectors'.
-            If None, auto-detection is used (based on channel names).
             Takes precedence over channel_types.
         channel_types : dict[str, str], optional
-            Per-channel layer type overrides.
+            Layer types by channel name. Channels left out keep theirs.
             e.g., {"DAPI": "image", "nuclei_mask": "labels"}
             Ignored if layer_type is set.
         channel_kwargs : dict[str, dict], optional
@@ -695,8 +689,6 @@ class nImage(BioImage):
         """One layer per channel (or one RGB layer) of the current scene."""
         ref = self.reference_xarray
         data = self.layer_data
-        if layer_type is not None:
-            channel_types = None  # Global override ignores per-channel
         names = self.layer_names
         layer_meta = self._resolved_metadata
         base_metadata = layer_meta.metadata
@@ -722,18 +714,21 @@ class nImage(BioImage):
 
         display = self._channel_display
         recorded = self._recorded_layer_types
+        given = channel_types or {}
+        layer_types = [
+            layer_type or given.get(name, stored)
+            for name, stored in zip(
+                self._layer_channel_names, recorded, strict=True
+            )
+        ]
         channel_dim = 'C'
 
         # Single channel (no C dimension to split)
         if channel_dim not in ref.dims:
             channel_name = self._layer_channel_names[0]
-            effective_type = resolve_layer_type(
-                global_override=layer_type,
-                channel_types=channel_types,
-                channel_name=channel_name or '',
-                path_stem=self.path_stem,
-                recorded=recorded[0] if recorded else None,
-            )
+            (effective_type,) = layer_types
+            if recorded[0] == effective_type == 'labels':
+                data = _as_label_ids(data)
             extra_kwargs = {
                 **(
                     display[0] if display and effective_type == 'image' else {}
@@ -756,18 +751,6 @@ class nImage(BioImage):
         # Multichannel - split into separate layers
         channel_names = self._layer_channel_names
         channel_axis = ref.dims.index(channel_dim)
-        total_channels = ref.shape[channel_axis]
-
-        layer_types = [
-            resolve_layer_type(
-                global_override=layer_type,
-                channel_types=channel_types,
-                channel_name=channel_names[i],
-                path_stem=self.path_stem,
-                recorded=recorded[i] if i < len(recorded) else None,
-            )
-            for i in range(total_channels)
-        ]
 
         # Slide scans are often stored as a photo split into three plain
         # channels, with nothing in the file saying so.  napari shows uint8
@@ -779,17 +762,18 @@ class nImage(BioImage):
         ):
             default_colors = [{'colormap': color} for color in RGB]
         else:
-            default_colors = [{}] * total_channels
+            default_colors = [{}] * len(layer_types)
 
         tuples: list[LayerDataTuple] = []
-        for i in range(total_channels):
+        for i, effective_type in enumerate(layer_types):
             channel_name = channel_names[i]
-            effective_type = layer_types[i]
 
             # Slice along channel axis for each resolution level
             slices: list[slice | int] = [slice(None)] * ref.ndim
             slices[channel_axis] = i
             channel_data = [arr[tuple(slices)] for arr in data]
+            if recorded[i] == effective_type == 'labels':
+                channel_data = _as_label_ids(channel_data)
 
             extra_kwargs = {
                 **default_colors[i],
@@ -810,13 +794,24 @@ class nImage(BioImage):
                     scale=scale,
                     axis_labels=axis_labels,
                     units=units,
-                    channel_idx=i,
-                    total_channels=total_channels,
+                    # Labels take no color: one image next to them is gray.
+                    channel_idx=layer_types[:i].count('image'),
+                    total_channels=layer_types.count('image'),
                     extra_kwargs=extra_kwargs,
                 )
             )
 
         return tuples
+
+
+def _as_label_ids(levels: list) -> list:
+    """Integers, for labels that an OME-TIFF stores with a float image.
+
+    napari refuses float labels.  The writer checked that none are rounded.
+    """
+    if levels[0].dtype.kind != 'f':
+        return levels
+    return [level.astype(f'i{level.dtype.itemsize}') for level in levels]
 
 
 def _orient_samples(data: xr.DataArray) -> xr.DataArray:

@@ -150,7 +150,7 @@ These samples use the `nImage` API to demonstrate the metadata handling.
 
 - 2D neural cells in a dish imaged with 4 channels, with corresponding segmentation labels
 - 2D brain slice with 3 different transcription factor antibody stains
-- A single 2D+Time sample from a scratched retinal epithelial cell culture, including auto-detected labels in the same file.
+- A single 2D+Time sample from a scratched retinal epithelial cell culture, including labels in the same file.
 - the napari-ndev logo as a .png
 
 ## How ndevio Handles Images
@@ -160,7 +160,7 @@ These samples use the `nImage` API to demonstrate the metadata handling.
 Image metadata is extracted from bioio and converted to napari layer metadata based on the current napari convention to squeeze out singleton dimensions (i.e. drop dimensions of size 1):
 
 - **Full metadata** available at `viewer.layers[n].metadata`
-- **Time and physical scale** automatically applied to layers from OME metadata or file headers
+- **Time and physical scale** automatically applied to layers from OME metadata or file headers, with their units for OME-TIFF and OME-Zarr
 - **Dimension labels** (T, C, Z, Y, X) preserved in `axis_labels`
 - **Physical units** (µm, nm, etc.) stored in layer metadata
 
@@ -188,9 +188,17 @@ Images with tiles (e.g., stitched acquisitions) are **automatically stitched tog
 RGB(A) images are currently added to the viewer as a single RGB(A) layer, according to napari conventions.
 RGB(A) images are identified by containing the Samples ('S') dimension by bioio, which nominally exists for images with the last (`-1`) dimension being of size 3 or 4.
 
-### Detection of Labels/Segmentation Layers
+### Labels
 
-If an image contains a channel name or file name suggestive of a labels layer, ndevio will add that channel as a labels layer in napari. Mixed image and label files are possible by having information in the channel names (e.g., `["DAPI", "DAPI-labels"]`).
+Files saved by ndevio (0.11 or newer) record which channels are labels, and those open as labels layers. So does an OME-Zarr label image (`image-label`), whoever saved it. Every other channel opens as an image: ndevio doesn't guess from the name of the file or channel. That includes other label images from other software, and labels saved by an older ndevio, which didn't record it. To get labels from those:
+
+- in napari, right-click the layer and choose `Convert to Labels`, or
+- in Python, say which they are:
+
+```python
+nImage("cells_mask.tif").get_layer_data_tuples(layer_type="labels")
+nImage("cells.ome.tiff").get_layer_data_tuples(channel_types={"nuclei": "labels"})
+```
 
 Label images stored inside an OME-Zarr image (its `labels` group) are also added as labels layers, on top of the channels.
 
@@ -208,13 +216,25 @@ Saving from napari never replaces an existing store: save under another name. Fr
 
 To add labels to an image that is already saved, save only the labels layers to its path (OME-Zarr 0.4 or 0.5). The image and the other labels stay as they are. The new labels must have the image's axes, shape and scale. If the store already has labels of that name, rename the layer, or pass `overwrite=True` from Python to replace them.
 
+### Saving to OME-TIFF
+
+Save image and labels layers to one file from napari (choose `OME-TIFF (image and labels)` and a name ending in `.ome.tiff`) or from Python. `ndevio` opens them as the same layers again: names, types, scale, units and image colors included. Other software opens the file too, with each layer as a channel.
+
+```python
+from ndevio import write_layers_to_ome_tiff
+
+write_layers_to_ome_tiff("cells.ome.tiff", [layer.as_layer_data_tuple() for layer in viewer.layers])
+```
+
+- All layers must have the same axes, shape, scale and units.
+- A TIFF has one data type for all channels. The images keep theirs if it holds every label id. Otherwise all channels get a larger one (for example `int32` for a `uint16` image with label ids above 65535), and no value changes.
+- Contrast limits and label colors are not saved, and of a multiscale layer only the full resolution is. OME-Zarr keeps those.
+- An RGB layer is saved on its own, and opens as RGB again.
+- An existing file is only replaced with `overwrite=True`; napari's own save always replaces it. A file that a layer still loads its data from is never replaced.
+
 ### Customization
 
 If you need different behavior for any of these automated handling rules, please [file an issue] — we may be able to add settings to configure them!
-
-## Coming Soon
-
-**A writer for OME-TIFF** with round-trip napari metadata support!
 
 ## Contributing
 

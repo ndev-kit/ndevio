@@ -12,6 +12,9 @@ contributions:
     - id: ndevio.write_ome_zarr
       python_name: ndevio.writers._ome_zarr:napari_write_ome_zarr
       title: Save image and labels layers as OME-Zarr
+    - id: ndevio.write_ome_tiff
+      python_name: ndevio.writers._ome_tiff:napari_write_ome_tiff
+      title: Save image and labels layers as OME-TIFF
     - id: ndevio.make_plugin_installer_widget
       python_name: ndevio.widgets._plugin_install_widget:PluginInstallerWidget
       title: Install BioIO Reader Plugins
@@ -67,6 +70,10 @@ contributions:
       layer_types: ['image*', 'labels*']
       filename_extensions: ['.ome.zarr', '.zarr']
       display_name: OME-Zarr (image and labels)
+    - command: ndevio.write_ome_tiff
+      layer_types: ['image*', 'labels*']
+      filename_extensions: ['.ome.tiff', '.ome.tif']
+      display_name: OME-TIFF (image and labels)
   configurations:
     reader:
       title: Reader

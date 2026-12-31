@@ -7,6 +7,8 @@ from unittest import mock
 
 import numpy as np
 import pytest
+import tifffile
+import xarray as xr
 from bioio_base.exceptions import UnsupportedFileFormatError
 
 from ndevio import nImage
@@ -398,7 +400,7 @@ class TestGetLayerDataTuples:
             # Shape should NOT include channel dimension
             assert data[0].shape == (60, 66, 85)  # ZYX only
 
-            # Default layer type is "image" (channel names don't match label keywords)
+            # Default layer type is "image"
             assert layer_type == 'image'
 
     def test_layer_names_include_channel_names(self, resources_dir: Path):
@@ -516,29 +518,32 @@ class TestGetLayerDataTuples:
         assert colormaps[2] == MULTI_CHANNEL_CYCLE[2]  # yellow
         assert colormaps[3] == MULTI_CHANNEL_CYCLE[3]  # blue
 
-    def test_auto_detect_labels_from_channel_name(self, resources_dir: Path):
-        """Test that channels with label-like names are detected as labels."""
-        import numpy as np
-        import xarray as xr
-        from bioio_base.dimensions import DimensionNames
-
-        # Create nImage directly with a channel named "mask"
-        mock_data = xr.DataArray(
-            np.zeros((2, 10, 10)),
-            dims=[DimensionNames.Channel, 'Y', 'X'],
-            coords={DimensionNames.Channel: ['intensity', 'mask']},
+    @pytest.mark.parametrize(
+        ('images', 'expected'),
+        [('b', ['gray']), ('ac', ['magenta', 'green'])],
+    )
+    def test_labels_channels_take_no_color(self, images, expected):
+        data = xr.DataArray(
+            np.zeros((3, 10, 10), dtype='uint8'),
+            dims=['C', 'Y', 'X'],
+            coords={'C': ['a', 'b', 'c']},
         )
-        img = nImage(mock_data)
+        types = {c: 'image' if c in images else 'labels' for c in 'abc'}
+        layers = nImage(data).get_layer_data_tuples(channel_types=types)
+        colormaps = [kw['colormap'] for _, kw, t in layers if t == 'image']
+        assert colormaps == expected
 
-        layer_tuples = img.get_layer_data_tuples()
+    def test_a_channel_name_does_not_make_labels(self):
+        data = xr.DataArray(
+            np.zeros((2, 10, 10)),
+            dims=['C', 'Y', 'X'],
+            coords={'C': ['label-free', 'mask']},
+        )
+        layers = nImage(data).get_layer_data_tuples()
+        assert [kind for *_, kind in layers] == ['image', 'image']
 
-        # First channel "intensity" should be image
-        assert layer_tuples[0][2] == 'image'
-        # Second channel "mask" should be labels (keyword match)
-        assert layer_tuples[1][2] == 'labels'
-
-    def test_channel_types_override_auto_detection(self, resources_dir: Path):
-        """Test that channel_types parameter overrides auto-detection."""
+    def test_channel_types(self, resources_dir: Path):
+        """Test that channel_types parameter sets the type of a channel."""
         import numpy as np
         import xarray as xr
         from bioio_base.dimensions import DimensionNames
@@ -574,9 +579,8 @@ class TestGetLayerDataTuples:
         )
         img = nImage(mock_data)
 
-        layer_tuples = img.get_layer_data_tuples()
+        layer_tuples = img.get_layer_data_tuples(layer_type='labels')
 
-        # "segmentation" matches label keyword
         assert layer_tuples[0][2] == 'labels'
         # Labels should not have colormap
         assert 'colormap' not in layer_tuples[0][1]
@@ -840,7 +844,7 @@ class TestFitsInMemory:
 
 
 # =============================================================================
-# Regression tests: compressed files and filename-based label detection
+# Regression tests: compressed files
 # =============================================================================
 
 
@@ -899,55 +903,16 @@ def test_compressed_int32_tiff_uses_dask(tmp_path: Path):
         )
 
 
-def test_labels_detected_from_filename(tmp_path: Path):
-    """Regression: a TIFF file whose channel name is a generic '0' but whose
-    filename contains a label keyword (e.g. 'cells_mask.tif') should be
-    returned as a 'labels' layer, not 'image'.
-
-    Previously only the channel name was checked; now the filename stem is
-    used as a fallback when the channel name provides no signal.
-    """
-    import numpy as np
-    import tifffile
-
-    # Single-channel int32 TIFF — channel name will be '0' (no label keyword)
-    data = np.random.randint(0, 10, (10, 10), dtype=np.int32)
+def test_names_do_not_make_labels(tmp_path: Path):
+    """Other software doesn't say which channels are labels, so ask for it."""
+    data = np.eye(10, dtype=np.int32)
     path = tmp_path / 'cells_mask.tif'
-    tifffile.imwrite(str(path), data)
-
+    tifffile.imwrite(path, data)
     img = nImage(path)
-    # Verify the channel name is generic (no label keyword)
-    channel_name = img.channel_names[0]
-    from ndevio.utils._layer_utils import CHANNEL_LABEL_KEYWORDS
-
-    assert not any(
-        kw in channel_name.lower() for kw in CHANNEL_LABEL_KEYWORDS
-    ), f'Channel name {channel_name!r} unexpectedly contains a label keyword'
-
-    tuples = img.get_layer_data_tuples()
-    assert len(tuples) == 1
-    _, _, layer_type = tuples[0]
-    assert layer_type == 'labels', (
-        f"Expected 'labels' from filename 'cells_mask.tif', got {layer_type!r}"
-    )
-
-
-def test_non_label_filename_stays_image(tmp_path: Path):
-    """Counter-test: a TIFF named 'raw_image.tif' with generic channel name
-    should remain an 'image' layer, not be promoted to 'labels'.
-    """
-    import numpy as np
-    import tifffile
-
-    data = np.zeros((10, 10), dtype=np.uint16)
-    path = tmp_path / 'raw_image.tif'
-    tifffile.imwrite(str(path), data)
-
-    img = nImage(path)
-    tuples = img.get_layer_data_tuples()
-    assert len(tuples) == 1
-    _, _, layer_type = tuples[0]
-    assert layer_type == 'image'
+    ((_, _, kind),) = img.get_layer_data_tuples()
+    assert kind == 'image'
+    ((_, _, kind),) = img.get_layer_data_tuples(layer_type='labels')
+    assert kind == 'labels'
 
 
 def test_dask_chunks_are_per_plane(tmp_path: Path):

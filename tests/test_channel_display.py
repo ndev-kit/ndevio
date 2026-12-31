@@ -149,18 +149,22 @@ def test_three_uint8_channels_open_as_a_photo(make_store, channels, levels):
             ['cyan', '#00ff00', 'yellow'],
             id='one stored color',
         ),
-        pytest.param(
-            [{'label': 'a'}, {'label': 'b'}, {'label': 'mask'}],
-            'uint8',
-            ['cyan', 'magenta', None],
-            id='one labels channel',
-        ),
     ],
 )
 def test_other_channels_are_not_a_photo(make_store, channels, dtype, expected):
     layers = _layers(make_store(channels, n=len(channels), dtype=dtype))
 
     assert [kw.get('colormap') for kw in layers] == expected
+
+
+def test_a_labels_channel_is_not_part_of_a_photo(make_store):
+    channels = [{'label': n} for n in 'abc']
+
+    layers = _layers(
+        make_store(channels, dtype='uint8'), channel_types={'c': 'labels'}
+    )
+
+    assert [kw.get('colormap') for kw in layers] == ['magenta', 'green', None]
 
 
 def test_channel_kwargs_win_over_photo_colors(make_store):
