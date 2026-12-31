@@ -220,6 +220,7 @@ class TestElideString:
             ValueError,
             match='Invalid location. Must be "start", "middle", or "end".',
         ):
+            # pyrefly: ignore[bad-argument-type]
             elide_string('thisisaverylongstring', 10, 'invalid')
 
     def test_edge_cases(self) -> None:

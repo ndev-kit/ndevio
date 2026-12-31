@@ -19,7 +19,7 @@ elide_string : Elide a string if it exceeds the specified length.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Literal, NamedTuple
 
 if TYPE_CHECKING:
     from bioio import BioImage
@@ -238,7 +238,9 @@ def check_for_missing_files(
 
 
 def elide_string(
-    input_string: str, max_length: int = 15, location: str = 'middle'
+    input_string: str,
+    max_length: int = 15,
+    location: Literal['start', 'middle', 'end'] = 'middle',
 ) -> str:
     """
     Elide a string if it exceeds the specified length.
@@ -249,7 +251,7 @@ def elide_string(
         The input string.
     max_length : int, optional
         The maximum length of the string. Defaults to 15.
-    location : str, optional
+    location : {'start', 'middle', 'end'}, optional
         The location to elide the string. Can be 'start', 'middle', or 'end'.
         Defaults to 'middle'.
 
