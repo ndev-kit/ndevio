@@ -160,7 +160,7 @@ These samples use the `nImage` API to demonstrate the metadata handling.
 Image metadata is extracted from bioio and converted to napari layer metadata based on the current napari convention to squeeze out singleton dimensions (i.e. drop dimensions of size 1):
 
 - **Full metadata** available at `viewer.layers[n].metadata`
-- **Time and physical scale** automatically applied to layers from OME metadata or file headers
+- **Time and physical scale** automatically applied to layers from OME metadata or file headers, with their units for OME-TIFF and OME-Zarr
 - **Dimension labels** (T, C, Z, Y, X) preserved in `axis_labels`
 - **Physical units** (µm, nm, etc.) stored in layer metadata
 

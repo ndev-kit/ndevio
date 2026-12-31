@@ -11,6 +11,7 @@ import logging
 from types import SimpleNamespace
 
 import pytest
+from ome_types.model import OME, Image, Pixels
 
 from ndevio.utils._layer_metadata import LayerMetadata, build_layer_metadata
 
@@ -161,6 +162,40 @@ class TestUnits:
         image._dimension_properties = exc
         meta = build_layer_metadata(image, DIMS)
         assert meta.units == (None, None, None, None)
+
+    @pytest.mark.parametrize(
+        ('time_unit', 'x_unit', 'expected'),
+        [
+            ('ms', 'nm', ('millisecond', 'nanometer')),
+            ('s', 'pixel', ('second', None)),
+            ('s', 'li', ('second', None)),  # napari refuses lines
+        ],
+    )
+    def test_from_the_metadata_of_an_ome_tiff(
+        self, time_unit, x_unit, expected
+    ):
+        """bioio-ome-tiff gives no units, and no time step."""
+        pixels = Pixels(
+            dimension_order='XYCZT',
+            type='uint8',
+            size_x=4,
+            size_y=4,
+            size_z=1,
+            size_c=1,
+            size_t=2,
+            time_increment=40,
+            time_increment_unit=time_unit,
+            physical_size_x=0.5,
+            physical_size_x_unit=x_unit,
+        )
+        image = make_fake_image(
+            scale=SimpleNamespace(X=0.5),
+            metadata=OME(images=[Image(pixels=pixels)]),
+        )
+        image.current_scene_index = 0
+        meta = build_layer_metadata(image, ('T', 'Y', 'X'))
+        assert meta.units == (expected[0], None, expected[1])
+        assert meta.scale == (40, 1.0, 0.5)
 
 
 class TestMetadata:

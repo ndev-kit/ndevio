@@ -37,6 +37,11 @@ _SAMPLES_DIM = 'S'
 # - v0.3 string-axes aren't normalised -> TypeError
 _METADATA_UNAVAILABLE = (AttributeError, KeyError, TypeError)
 
+# OME units that mean "no unit" in napari, or that make it refuse the layer.
+_UNITS_NOT_FOR_NAPARI = frozenset(
+    {'pixel', 'referenceframe', 'line', 'astronomicalunit'}
+)
+
 
 @dataclass(frozen=True)
 class LayerMetadata:
@@ -88,12 +93,41 @@ def build_layer_metadata(
         str(i - len(axes)) if d in (_CHANNEL_DIM, _SAMPLES_DIM) else d
         for i, d in enumerate(axes)
     )
+    scale = list(_resolve_scale(image, axes))
+    units = list(_resolve_units(image, axes))
+    stated = _ome_sizes(image)
+    for i, axis in enumerate(axes):
+        if units[i] is None and axis in stated:
+            scale[i], units[i] = stated[axis]
     return LayerMetadata(
         axis_labels=axis_labels,
-        scale=_resolve_scale(image, axes),
-        units=_resolve_units(image, axes),
+        scale=tuple(scale),
+        units=tuple(units),
         metadata=_resolve_metadata(image),
     )
+
+
+def _ome_sizes(image: BioImage) -> dict[str, tuple[float, str]]:
+    """The size and unit of each axis that an OME-TIFF states.
+
+    bioio-ome-tiff gives sizes without their units, and no time step.  Its
+    raw metadata is the file's own OME.  ``ome_metadata`` isn't used, because
+    for other formats bioio makes it up, always in micrometers.
+    """
+    images = getattr(image.metadata, 'images', ())
+    if not images:
+        return {}
+    pixels = images[image.current_scene_index].pixels
+    sizes = {'T': (pixels.time_increment, pixels.time_increment_unit)}
+    for axis in 'zyx':
+        size = getattr(pixels, f'physical_size_{axis}')
+        unit = getattr(pixels, f'physical_size_{axis}_unit')
+        sizes[axis.upper()] = (size, unit)
+    return {
+        axis: (float(size), unit.name.lower())
+        for axis, (size, unit) in sizes.items()
+        if size and unit.name.lower() not in _UNITS_NOT_FOR_NAPARI
+    }
 
 
 def _resolve_scale(
