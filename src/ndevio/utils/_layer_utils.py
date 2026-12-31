@@ -2,33 +2,35 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
     from bioio_base.types import ArrayLike
     from napari.types import LayerDataTuple
 
 
 def build_layer_tuple(
-    data: ArrayLike | list[ArrayLike],
+    data: ArrayLike | Sequence[ArrayLike],
     *,
     layer_type: str,
     name: str,
-    metadata: dict,
+    metadata: dict[str, Any],
     scale: tuple[float, ...],
     axis_labels: tuple[str, ...],
     units: tuple[str | None, ...],
     channel_idx: int = 0,
     total_channels: int = 1,
     rgb: bool = False,
-    extra_kwargs: dict | None = None,
+    extra_kwargs: Mapping[str, Any] | None = None,
 ) -> LayerDataTuple:
     """Build a single LayerDataTuple for napari.
 
     Parameters
     ----------
-    data : ArrayLike | list[ArrayLike]
-        Image data for this layer. A list of arrays is interpreted by
+    data : ArrayLike | Sequence[ArrayLike]
+        Image data for this layer. A sequence of arrays is interpreted by
         napari as multiscale data (highest to lowest resolution).
     layer_type : str
         Layer type ('image', 'labels', etc.).
@@ -59,7 +61,7 @@ def build_layer_tuple(
     """
     from ._colormap_utils import get_colormap_for_channel
 
-    layer_kwargs: dict = {
+    layer_kwargs: dict[str, Any] = {
         'name': name,
         'metadata': metadata,
         'scale': scale,
@@ -84,4 +86,5 @@ def build_layer_tuple(
     if extra_kwargs:
         layer_kwargs.update(extra_kwargs)
 
-    return (data, layer_kwargs, layer_type)  # type: ignore[return-value]
+    # A NewType of napari, which is not imported at runtime.
+    return cast('LayerDataTuple', (data, layer_kwargs, layer_type))
