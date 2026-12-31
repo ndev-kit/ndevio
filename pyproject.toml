@@ -123,10 +123,30 @@ lint.ignore = [
 fix = true
 
 [tool.pyrefly]
-project-includes = ["src", "scripts"]
+project-includes = ["src", "scripts", "tests"]
 project-excludes = [
     "src/ndevio/_version.py",
     "src/ndevio/widgets/_utilities_container.py",
+    "tests/test_bioformats2raw.py",
+    "tests/test_bioio_plugins/test_compatibility.py",
+    "tests/test_bioio_plugins/test_installer.py",
+    "tests/test_bioio_plugins/test_manager.py",
+    "tests/test_bioio_plugins/test_utils.py",
+    "tests/test_channel_display.py",
+    "tests/test_napari_reader.py",
+    "tests/test_nimage.py",
+    "tests/test_ome_zarr_06.py",
+    "tests/test_sampledata/test_sampledata.py",
+    "tests/test_settings.py",
+    "tests/test_utils/test_helpers.py",
+    "tests/test_utils/test_layer_metadata.py",
+    "tests/test_utils/test_layer_utils.py",
+    "tests/test_version.py",
+    "tests/test_widgets/test_plugin_installer_widget.py",
+    "tests/test_widgets/test_utilities_container.py",
+    "tests/test_writer_ome_tiff.py",
+    "tests/test_writer_ome_zarr.py",
+    "tests/test_zarr_labels.py",
 ]
 python-platform = "all"
 python-version = "3.11"

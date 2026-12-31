@@ -7,6 +7,7 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
+from typing import Any
 
 import numpy as np
 import pytest
@@ -20,7 +21,7 @@ def resources_dir() -> Path:
 
 
 class _QuietHandler(SimpleHTTPRequestHandler):
-    def log_message(self, *args) -> None:
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         pass
 
 
@@ -56,7 +57,10 @@ def make_ome_zarr(tmp_path: Path) -> Callable[[str], Path]:
         group = zarr.open_group(path, mode='w', zarr_format=2)
         group.create_array('0', data=np.zeros((1, 2, 1, 16, 16), 'uint16'))
 
-        multiscale = {'version': version, 'datasets': [{'path': '0'}]}
+        multiscale: dict[str, Any] = {
+            'version': version,
+            'datasets': [{'path': '0'}],
+        }
         if version == '0.3':  # axes are plain strings
             multiscale['axes'] = list('tczyx')
         elif version == '0.4':  # axes are dicts, and datasets have a scale
