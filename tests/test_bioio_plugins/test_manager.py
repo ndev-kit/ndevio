@@ -4,6 +4,9 @@ Note: Extension-to-plugin mapping is tested in test_bioio_plugin_utils.py
 via TestSuggestPluginsForPath. We trust those unit tests and don't duplicate here.
 """
 
+from __future__ import annotations
+
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -14,7 +17,7 @@ from bioio_base.exceptions import UnsupportedFileFormatError
 class TestRaiseWithSuggestions:
     """Tests for raise_unsupported_with_suggestions function."""
 
-    def test_raises_with_suggestions_enabled(self):
+    def test_raises_with_suggestions_enabled(self) -> None:
         """Test error message includes suggestions when enabled."""
         from ndevio.bioio_plugins._manager import (
             raise_unsupported_with_suggestions,
@@ -32,7 +35,7 @@ class TestRaiseWithSuggestions:
             error_msg = str(exc_info.value)
             assert 'bioio-czi' in error_msg
 
-    def test_raises_without_suggestions_when_disabled(self):
+    def test_raises_without_suggestions_when_disabled(self) -> None:
         """Test error message has no suggestions when disabled."""
         from ndevio.bioio_plugins._manager import (
             raise_unsupported_with_suggestions,
@@ -55,7 +58,7 @@ class TestRaiseWithSuggestions:
 class TestGetInstalledPlugins:
     """Tests for get_installed_plugins module-level function."""
 
-    def test_returns_set_of_strings(self):
+    def test_returns_set_of_strings(self) -> None:
         """Test that get_installed_plugins returns a set of strings."""
         from ndevio.bioio_plugins._utils import get_installed_plugins
 
@@ -65,7 +68,7 @@ class TestGetInstalledPlugins:
         for item in result:
             assert isinstance(item, str)
 
-    def test_includes_core_plugins(self):
+    def test_includes_core_plugins(self) -> None:
         """Test that installed plugins include core bioio plugins."""
         from ndevio.bioio_plugins._utils import get_installed_plugins
 
@@ -79,7 +82,7 @@ class TestGetInstalledPlugins:
 class TestReaderPluginManager:
     """Tests for ReaderPluginManager properties and methods."""
 
-    def test_installed_plugins_returns_set(self):
+    def test_installed_plugins_returns_set(self) -> None:
         """Test that installed_plugins returns a set of plugin names."""
         from ndevio.bioio_plugins._manager import ReaderPluginManager
 
@@ -88,7 +91,7 @@ class TestReaderPluginManager:
         assert isinstance(manager.installed_plugins, set)
         assert len(manager.installed_plugins) > 0
 
-    def test_installed_plugins_matches_module_function(self):
+    def test_installed_plugins_matches_module_function(self) -> None:
         """Test installed_plugins matches get_installed_plugins()."""
         from ndevio.bioio_plugins._manager import ReaderPluginManager
         from ndevio.bioio_plugins._utils import get_installed_plugins
@@ -97,7 +100,7 @@ class TestReaderPluginManager:
 
         assert manager.installed_plugins == get_installed_plugins()
 
-    def test_suggested_plugins_for_tiff(self):
+    def test_suggested_plugins_for_tiff(self) -> None:
         """Test suggested_plugins returns relevant plugins for tiff."""
         from ndevio.bioio_plugins._manager import ReaderPluginManager
 
@@ -107,7 +110,7 @@ class TestReaderPluginManager:
         assert 'bioio-ome-tiff' in suggested
         assert 'bioio-tifffile' in suggested
 
-    def test_suggested_plugins_for_czi(self):
+    def test_suggested_plugins_for_czi(self) -> None:
         """Test suggested_plugins returns bioio-czi for .czi files."""
         from ndevio.bioio_plugins._manager import ReaderPluginManager
 
@@ -116,7 +119,7 @@ class TestReaderPluginManager:
 
         assert 'bioio-czi' in suggested
 
-    def test_installable_excludes_installed_and_core(self):
+    def test_installable_excludes_installed_and_core(self) -> None:
         """Test installable_plugins excludes installed and core plugins."""
         from ndevio.bioio_plugins._manager import ReaderPluginManager
 
@@ -134,7 +137,7 @@ class TestReaderPluginManager:
         for plugin in installable:
             assert plugin not in installed
 
-    def test_get_installation_message_with_installable(self):
+    def test_get_installation_message_with_installable(self) -> None:
         """Test installation message is generated for installable plugins."""
         from ndevio.bioio_plugins._manager import ReaderPluginManager
 
@@ -153,21 +156,21 @@ class TestReaderPluginManager:
 class TestReaderPluginManagerNoPath:
     """Tests for ReaderPluginManager edge cases when no path provided."""
 
-    def test_suggested_plugins_empty_without_path(self):
+    def test_suggested_plugins_empty_without_path(self) -> None:
         """Test suggested_plugins returns [] without path."""
         from ndevio.bioio_plugins._manager import ReaderPluginManager
 
         manager = ReaderPluginManager()
         assert manager.suggested_plugins == []
 
-    def test_installable_plugins_empty_without_path(self):
+    def test_installable_plugins_empty_without_path(self) -> None:
         """Test installable_plugins returns [] without path."""
         from ndevio.bioio_plugins._manager import ReaderPluginManager
 
         manager = ReaderPluginManager()
         assert manager.installable_plugins == []
 
-    def test_get_installation_message_returns_empty(self):
+    def test_get_installation_message_returns_empty(self) -> None:
         """Test get_installation_message returns '' without path."""
         from ndevio.bioio_plugins._manager import ReaderPluginManager
 
@@ -178,7 +181,9 @@ class TestReaderPluginManagerNoPath:
 class TestReaderPluginManagerWithRealFiles:
     """Tests using real files to verify end-to-end behavior."""
 
-    def test_suggested_plugins_for_real_tiff(self, resources_dir):
+    def test_suggested_plugins_for_real_tiff(
+        self, resources_dir: Path
+    ) -> None:
         """Test suggested_plugins with a real TIFF file."""
         from ndevio.bioio_plugins._manager import ReaderPluginManager
 
@@ -188,7 +193,9 @@ class TestReaderPluginManagerWithRealFiles:
         assert 'bioio-ome-tiff' in suggested
         assert 'bioio-tifffile' in suggested
 
-    def test_installed_plugins_includes_core(self, resources_dir):
+    def test_installed_plugins_includes_core(
+        self, resources_dir: Path
+    ) -> None:
         """Test installed_plugins includes core plugins."""
         from ndevio.bioio_plugins._manager import ReaderPluginManager
 
