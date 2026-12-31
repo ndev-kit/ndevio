@@ -229,3 +229,15 @@ def test_napari_reader_missing_plugin_error(
     error_msg = str(exc_info.value)
     assert expected_plugin_in_error in error_msg
     assert 'pip install' in error_msg or 'conda install' in error_msg
+
+
+def test_missing_plugin_with_viewer_opens_installer(
+    resources_dir: Path, make_napari_viewer
+) -> None:
+    """The installer opens, without a second error that no data was read."""
+    viewer = make_napari_viewer()
+
+    layers = viewer.open(str(resources_dir / ND2_FILE), plugin='ndevio')
+
+    assert layers == []
+    assert 'Install BioIO Plugin' in viewer.window._dock_widgets
