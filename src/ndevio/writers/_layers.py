@@ -1,4 +1,4 @@
-"""Turn napari's layer data tuples into what the OME-Zarr writer needs.
+"""Turn napari's layer data tuples into what the writers need.
 
 napari hands a writer ``(data, attributes, layer_type)`` tuples, where
 ``data`` is one array or a multiscale sequence of them.  Each becomes a
@@ -10,8 +10,9 @@ from __future__ import annotations
 import logging
 import math
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -125,7 +126,7 @@ def _warn_if_moved(attrs: Mapping[str, Any]) -> None:
             lost.append(key)
     if lost:
         logger.warning(
-            'Layer %r: %s not saved to OME-Zarr, only scale is.',
+            'Layer %r: %s not saved, only scale is.',
             attrs.get('name'),
             ', '.join(lost),
         )
@@ -180,7 +181,7 @@ def _normalize_single_layer(
 
     if normalized_type not in SUPPORTED_LAYER_TYPES:
         raise SaveNormalizationError(
-            f'Unsupported layer type for OME-Zarr export: {normalized_type!r}'
+            f'Only image and labels layers can be saved, not {normalized_type}.'
         )
 
     data_levels = _normalize_levels(data)
@@ -320,7 +321,7 @@ def _normalize_axis_labels(
     """Upper-case axis names, with napari's placeholders filled in."""
     if ndim > len(_AXES):
         raise SaveNormalizationError(
-            f'OME-Zarr layers have at most {len(_AXES)} axes '
+            f'Layers can be saved with at most {len(_AXES)} axes '
             f'({"".join(_AXES)}); this layer has {ndim}.'
         )
     defaults = _AXES[-ndim:]
@@ -337,8 +338,8 @@ def _normalize_axis_labels(
     in_order = names == tuple(a for a in _AXES if a in names)
     if not in_order or sum(a != 'T' for a in names) < 2:
         raise SaveNormalizationError(
-            f'Layer axes {tuple(axis_labels)} cannot be written: OME-Zarr '
-            'needs axes named T, Z, Y and X, in that order. Split a '
+            f'Layer axes {tuple(axis_labels)} cannot be written: OME files '
+            'need axes named T, Z, Y and X, in that order. Split a '
             'channel axis into one layer per channel first.'
         )
     return names
@@ -366,6 +367,34 @@ def _normalize_units(
     return tuple(
         None if u is None or str(u) in _NO_UNIT else str(u) for u in units
     )
+
+
+def local_path(path: str, file_format: str) -> Path:
+    """*path*, unless it is on the web, where nothing can be saved."""
+    if re.match(r'^[a-z0-9]+://', str(path)):
+        raise SaveNormalizationError(
+            f'Save to a local folder: {file_format} is not written to {path}.'
+        )
+    return Path(path)
+
+
+def graph_parts(node: Any) -> Iterator[Any]:
+    """Everything in a dask graph, whoever made it and however.
+
+    Shows which files a lazy layer still reads from.
+    """
+    yield node
+    if isinstance(node, Mapping):
+        children = list(node.values())
+    elif isinstance(node, (list, tuple)):
+        children = list(node)
+    else:  # dask's own task types
+        children = [
+            getattr(node, name, None) for name in ('value', 'args', 'kwargs')
+        ]
+    for child in children:
+        if child is not None:
+            yield from graph_parts(child)
 
 
 def validate_compatible_layers(specs: list[LayerSaveSpec]) -> None:
@@ -405,8 +434,8 @@ def validate_compatible_layers(specs: list[LayerSaveSpec]) -> None:
                 )
 
 
-def _check_group_compatible(specs: list[LayerSaveSpec]) -> None:
-    """Raise SaveNormalizationError if specs cannot be stacked along the C axis."""
+def check_same_grid(specs: list[LayerSaveSpec]) -> None:
+    """Raise SaveNormalizationError if specs differ in more than their values."""
     facts = {
         'axis_labels': [s.axis_labels for s in specs],
         'shape': [np.shape(s.data_levels[0]) for s in specs],
@@ -424,6 +453,10 @@ def _check_group_compatible(specs: list[LayerSaveSpec]) -> None:
                 f'{values}.'
             )
 
+
+def _check_group_compatible(specs: list[LayerSaveSpec]) -> None:
+    """Raise SaveNormalizationError if specs cannot be stacked along the C axis."""
+    check_same_grid(specs)
     dtypes = [np.dtype(s.data_levels[0].dtype) for s in specs]
     common = np.result_type(*dtypes)
     if common.kind == 'f' and any(

@@ -208,13 +208,25 @@ Saving from napari never replaces an existing store: save under another name. Fr
 
 To add labels to an image that is already saved, save only the labels layers to its path (OME-Zarr 0.4 or 0.5). The image and the other labels stay as they are. The new labels must have the image's axes, shape and scale. If the store already has labels of that name, rename the layer, or pass `overwrite=True` from Python to replace them.
 
+### Saving to OME-TIFF
+
+Save image and labels layers to one file from napari (choose `OME-TIFF (image and labels)` and a name ending in `.ome.tiff`) or from Python. `ndevio` opens them as the same layers again: names, types, scale, units and image colors included. Other software opens the file too, with each layer as a channel.
+
+```python
+from ndevio import write_layers_to_ome_tiff
+
+write_layers_to_ome_tiff("cells.ome.tiff", [layer.as_layer_data_tuple() for layer in viewer.layers])
+```
+
+- All layers must have the same axes, shape, scale and units.
+- A TIFF has one data type for all channels. The images keep theirs if it holds every label id. Otherwise all channels get a larger one (for example `int32` for a `uint16` image with label ids above 65535), and no value changes.
+- Contrast limits and label colors are not saved, and of a multiscale layer only the full resolution is. OME-Zarr keeps those.
+- An RGB layer is saved on its own, and opens as RGB again.
+- An existing file is only replaced with `overwrite=True`; napari's own save always replaces it. A file that a layer still loads its data from is never replaced.
+
 ### Customization
 
 If you need different behavior for any of these automated handling rules, please [file an issue] — we may be able to add settings to configure them!
-
-## Coming Soon
-
-**A writer for OME-TIFF** with round-trip napari metadata support!
 
 ## Contributing
 

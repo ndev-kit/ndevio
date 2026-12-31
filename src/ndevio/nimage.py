@@ -14,6 +14,7 @@ from .bioio_plugins._manager import raise_unsupported_with_suggestions
 from .utils._channel_display import display_from_ome, display_from_omero
 from .utils._colormap_utils import RGB
 from .utils._layer_metadata import LayerMetadata, build_layer_metadata
+from .utils._layer_types import recorded_layer_types
 from .utils._layer_utils import (
     build_layer_tuple,
     resolve_layer_type,
@@ -542,20 +543,16 @@ class nImage(BioImage):
     def _recorded_layer_types(self) -> list[str]:
         """Per channel, the layer type that the file records.
 
-        OME-Zarr can say that a whole image is labels, but not that one
-        channel is, and a guess from its name can be wrong.  So the writer
-        adds an ``ndevio`` attribute.
+        OME-Zarr has a word for a whole image of labels, but not for one
+        channel, so ndevio's writers record those.
         """
         if self._is_label_image:
             return ['labels'] * self.dims.C
-        ours = self._zarr_attrs.get('ndevio')
-        types = ours.get('layer_types') if isinstance(ours, dict) else None
-        if not isinstance(types, list) or not set(types) <= {
-            'image',
-            'labels',
-        }:
-            return []
-        return types
+        return recorded_layer_types(
+            self._resolved_metadata.metadata['raw_image_metadata'],
+            self.current_scene_index,
+            self.dims.C,
+        )
 
     def get_layer_data_tuples(
         self,
@@ -734,6 +731,8 @@ class nImage(BioImage):
                 path_stem=self.path_stem,
                 recorded=recorded[0] if recorded else None,
             )
+            if recorded == ['labels'] and effective_type == 'labels':
+                data = _as_label_ids(data)
             extra_kwargs = {
                 **(
                     display[0] if display and effective_type == 'image' else {}
@@ -764,7 +763,7 @@ class nImage(BioImage):
                 channel_types=channel_types,
                 channel_name=channel_names[i],
                 path_stem=self.path_stem,
-                recorded=recorded[i] if i < len(recorded) else None,
+                recorded=recorded[i] if recorded else None,
             )
             for i in range(total_channels)
         ]
@@ -790,6 +789,8 @@ class nImage(BioImage):
             slices: list[slice | int] = [slice(None)] * ref.ndim
             slices[channel_axis] = i
             channel_data = [arr[tuple(slices)] for arr in data]
+            if recorded and recorded[i] == effective_type == 'labels':
+                channel_data = _as_label_ids(channel_data)
 
             extra_kwargs = {
                 **default_colors[i],
@@ -817,6 +818,16 @@ class nImage(BioImage):
             )
 
         return tuples
+
+
+def _as_label_ids(levels: list) -> list:
+    """Integers, for labels that an OME-TIFF stores with a float image.
+
+    napari refuses float labels.  The writer checked that none are rounded.
+    """
+    if levels[0].dtype.kind != 'f':
+        return levels
+    return [level.astype(f'i{level.dtype.itemsize}') for level in levels]
 
 
 def _orient_samples(data: xr.DataArray) -> xr.DataArray:

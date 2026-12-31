@@ -8,6 +8,9 @@ except ImportError:
 if TYPE_CHECKING:
     from .nimage import nImage as nImage
     from .utils import helpers as helpers
+    from .writers._ome_tiff import (
+        write_layers_to_ome_tiff as write_layers_to_ome_tiff,
+    )
     from .writers._ome_zarr import (
         write_layers_to_ome_zarr as write_layers_to_ome_zarr,
     )
@@ -23,6 +26,10 @@ def __getattr__(name: str) -> object:
         from .utils import helpers
 
         return helpers
+    if name == 'write_layers_to_ome_tiff':
+        from .writers._ome_tiff import write_layers_to_ome_tiff
+
+        return write_layers_to_ome_tiff
     if name == 'write_layers_to_ome_zarr':
         from .writers._ome_zarr import write_layers_to_ome_zarr
 
@@ -34,5 +41,6 @@ __all__ = [
     '__version__',
     'helpers',
     'nImage',
+    'write_layers_to_ome_tiff',
     'write_layers_to_ome_zarr',
 ]
