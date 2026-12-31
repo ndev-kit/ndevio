@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     from bioio_base.types import ArrayLike
-    from napari.types import LayerDataTuple
+
+    from ._layer_types import FullLayerDataTuple
 
 
 def build_layer_tuple(
@@ -24,8 +25,8 @@ def build_layer_tuple(
     total_channels: int = 1,
     rgb: bool = False,
     extra_kwargs: Mapping[str, Any] | None = None,
-) -> LayerDataTuple:
-    """Build a single LayerDataTuple for napari.
+) -> FullLayerDataTuple:
+    """Build a single FullLayerDataTuple for napari.
 
     Parameters
     ----------
@@ -55,7 +56,7 @@ def build_layer_tuple(
 
     Returns
     -------
-    LayerDataTuple
+    FullLayerDataTuple
         (data, metadata, layer_type) tuple.
 
     """
@@ -86,5 +87,4 @@ def build_layer_tuple(
     if extra_kwargs:
         layer_kwargs.update(extra_kwargs)
 
-    # A NewType of napari, which is not imported at runtime.
-    return cast('LayerDataTuple', (data, layer_kwargs, layer_type))
+    return (data, layer_kwargs, layer_type)

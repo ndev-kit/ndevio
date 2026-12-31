@@ -17,12 +17,9 @@ from typing import Any
 
 import numpy as np
 
-from ..utils._layer_types import SavedLayerType
+from ..utils._layer_types import FullLayerDataTuple, SavedLayerType
 
 logger = logging.getLogger(__name__)
-
-# napari's name for the (data, attributes, layer_type) of a layer.
-FullLayerDataTuple = tuple[Any, dict[str, Any], str]
 
 # The axes a layer may have, in NGFF's order; the writer adds C.
 _AXES = ('T', 'Z', 'Y', 'X')

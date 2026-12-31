@@ -15,6 +15,10 @@ if TYPE_CHECKING:
 # The layers that ndevio's writers can save.
 SavedLayerType = Literal['image', 'labels']
 
+# The (data, attributes, layer_type) of a layer, napari's FullLayerData.  Its
+# LayerDataTuple doesn't say what is in the tuple.
+FullLayerDataTuple = tuple[Any, dict[str, Any], str]
+
 
 def recorded_layer_types(
     raw_metadata: Any, scene_index: int, n_channels: int

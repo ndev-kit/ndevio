@@ -7,9 +7,10 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from napari.types import LayerDataTuple, PathLike
+    from napari.types import PathLike
 
     from .nimage import nImage
+    from .utils._layer_types import FullLayerDataTuple
 
 logger = logging.getLogger(__name__)
 
@@ -18,7 +19,7 @@ def napari_get_reader(
     path: PathLike,
     open_first_scene_only: bool | None = None,
     open_all_scenes: bool | None = None,
-) -> Callable[[PathLike], list[LayerDataTuple] | list[tuple[None]]]:
+) -> Callable[[PathLike], list[FullLayerDataTuple] | list[tuple[None]]]:
     """Get the appropriate reader function for a single given path.
 
     Parameters
@@ -69,7 +70,7 @@ def napari_reader_function(
     path: PathLike,
     open_first_scene_only: bool = False,
     open_all_scenes: bool = False,
-) -> list[LayerDataTuple] | list[tuple[None]]:
+) -> list[FullLayerDataTuple] | list[tuple[None]]:
     """
     Read a file using bioio.
 
