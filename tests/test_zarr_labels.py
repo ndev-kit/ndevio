@@ -172,6 +172,34 @@ def test_colors_stored_with_the_labels(make_store):
     np.testing.assert_allclose(layer.get_color(70000), (0.5, 0.5, 0.5, 1))
 
 
+def test_the_background_stays_transparent(make_store):
+    """Otherwise it hides the image under the labels."""
+    colors = [
+        {'label-value': 0, 'rgba': [0, 0, 0, 255]},
+        {'label-value': 1, 'rgba': [255, 0, 0, 255]},
+    ]
+    path = make_store(
+        {'nuclei': (LABELS, {'image-label': {'colors': colors}})}
+    )
+
+    ((data, kwargs),) = _labels(path)
+
+    layer = Layer.create(data, kwargs, 'labels')
+    np.testing.assert_allclose(layer.colormap.map(0), (0, 0, 0, 0))
+    np.testing.assert_allclose(layer.get_color(1), (1, 0, 0, 1))
+
+
+def test_a_color_for_only_the_background_uses_the_cycle(make_store):
+    colors = [{'label-value': 0, 'rgba': [0, 0, 0, 255]}]
+    path = make_store(
+        {'nuclei': (LABELS, {'image-label': {'colors': colors}})}
+    )
+
+    ((_, kwargs),) = _labels(path)
+
+    assert 'colormap' not in kwargs
+
+
 def test_colors_out_of_range_are_ignored(make_store):
     colors = [
         {'label-value': 1, 'rgba': [255, 0, 0, 255]},

@@ -46,8 +46,7 @@ class LabelImage:
         """
         if not self.colors:
             return None
-        colors = [c for value, c in self.colors.items() if value != 0]
-        if len(colors) > 1 and len(set(colors)) == 1:
+        if len(self.colors) > 1 and len(set(self.colors.values())) == 1:
             # Labels that touch couldn't be told apart.
             notes.append("Labels stored in one color use napari's colors.")
             return None
@@ -180,6 +179,7 @@ def _colors(image_label: Any) -> dict[int, tuple[float, ...]]:
                 value = int(entry['label-value'])
             except (KeyError, TypeError, ValueError):
                 continue  # 'rgba' is optional
-            if all(0 <= c <= 1 for c in (r, g, b, a)):
+            # An opaque background would hide the image under the labels.
+            if value != 0 and all(0 <= c <= 1 for c in (r, g, b, a)):
                 colors[value] = (r, g, b, a)
     return colors
