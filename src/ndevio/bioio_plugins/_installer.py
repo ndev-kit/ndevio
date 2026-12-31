@@ -18,11 +18,17 @@ Note:
 from __future__ import annotations
 
 import logging
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from napari_plugin_manager.qt_package_installer import (
+        NapariInstallerQueue,
+    )
 
 logger = logging.getLogger(__name__)
 
 # Module-level singleton for the installer queue
-_installer_queue = None
+_installer_queue: NapariInstallerQueue | None = None
 
 
 def install_plugin(plugin_name: str) -> int:
@@ -73,7 +79,7 @@ def install_plugin(plugin_name: str) -> int:
     return job_id
 
 
-def get_installer_queue():
+def get_installer_queue() -> NapariInstallerQueue:
     """Get or create the global InstallerQueue instance.
 
     Returns
