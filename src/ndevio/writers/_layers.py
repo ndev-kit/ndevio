@@ -196,6 +196,11 @@ def _normalize_single_layer(
             attrs.get('contrast_limits')
         )
     else:
+        dtype = np.dtype(data_levels[0].dtype)
+        if dtype.kind not in 'iub':
+            raise SaveNormalizationError(
+                f'Labels {attrs.get("name")!r} must be integers, not {dtype}.'
+            )
         display['label_colors'] = label_colors(attrs.get('colormap'))
 
     return LayerSaveSpec(
@@ -410,6 +415,9 @@ def _check_group_compatible(specs: list[LayerSaveSpec]) -> None:
         'scale': [s.scale for s in specs],
         'units': [s.units for s in specs],
         'number of resolution levels': [len(s.data_levels) for s in specs],
+        'the shape of every resolution level': [
+            [np.shape(level) for level in s.data_levels] for s in specs
+        ],
     }
     for what, values in facts.items():
         if any(value != values[0] for value in values):

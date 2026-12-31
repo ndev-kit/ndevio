@@ -277,6 +277,26 @@ class TestLabelsRoundTrip:
         tuples = nImage(path).get_layer_data_tuples(layer_type='image')
         assert [kind for _, _, kind in tuples] == ['image']
 
+    @pytest.mark.parametrize('with_image', [True, False])
+    def test_boolean_labels_are_saved_as_integers(
+        self, tmp_path, stack, mask, with_image
+    ):
+        """OME-Zarr only allows integers, and strict readers check."""
+        path = tmp_path / 'a.ome.zarr'
+        labels = _labels(mask > 0, 'a')
+        layers = [_image(stack, 'DAPI'), labels] if with_image else [labels]
+        write_layers_to_ome_zarr(str(path), layers)
+        level = path / ('labels/a/0' if with_image else '0')
+        saved = zarr.open_array(str(level), mode='r')
+        assert saved.dtype == 'uint8'
+        np.testing.assert_array_equal(np.squeeze(saved[:]), mask > 0)
+
+    def test_labels_must_be_integers(self, tmp_path, mask):
+        with pytest.raises(SaveNormalizationError, match='must be integers'):
+            write_layers_to_ome_zarr(
+                str(tmp_path / 'a.ome.zarr'), [_labels(mask / 2, 'a')]
+            )
+
     def test_labels_must_share_the_image_grid(self, tmp_path, stack, mask):
         with pytest.raises(
             SaveNormalizationError, match='same axes and shape'
@@ -652,6 +672,14 @@ class TestStacking:
             write_layers_to_ome_zarr(
                 str(tmp_path / 'a.ome.zarr'),
                 [_image(stack, 'a'), _image(stack[:, :16], 'b')],
+            )
+
+    def test_images_must_share_every_level_shape(self, tmp_path, stack):
+        half, quarter = stack[:, ::2, ::2], stack[:, ::4, ::4]
+        with pytest.raises(SaveNormalizationError, match='shape of every'):
+            write_layers_to_ome_zarr(
+                str(tmp_path / 'a.ome.zarr'),
+                [_image([stack, half], 'a'), _image([stack, quarter], 'b')],
             )
 
     def test_dtypes_with_no_exact_common_type_are_refused(

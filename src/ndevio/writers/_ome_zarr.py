@@ -296,8 +296,8 @@ def _write_root_image(
 
     # The layers' own levels are kept, not made again from the first.
     levels = [
-        da.stack([_lazy(level) for level in same_level], axis=c)
-        for same_level in zip(*(s.data_levels for s in specs), strict=True)
+        da.stack(same_level, axis=c)
+        for same_level in zip(*(_lazy_levels(s) for s in specs), strict=True)
     ]
     dtype = levels[0].dtype
     level_shapes = [
@@ -336,7 +336,7 @@ def _write_label(
     import zarr
     from bioio_ome_zarr.writers import OMEZarrWriter
 
-    data = _lazy(spec.data_levels[0])
+    data = _lazy_levels(spec)[0]
     writer = OMEZarrWriter(
         store=path,
         level_shapes=level_shapes,
@@ -403,6 +403,14 @@ def _window(spec: LayerSaveSpec, dtype: np.dtype) -> dict[str, float]:
         low, high = spec.contrast_limits or (0.0, 1.0)
     start, end = spec.contrast_limits or (low, high)
     return {'min': low, 'max': high, 'start': start, 'end': end}
+
+
+def _lazy_levels(spec: LayerSaveSpec) -> list[da.Array]:
+    """The layer's levels, with boolean labels as the integers NGFF needs."""
+    levels = [_lazy(level) for level in spec.data_levels]
+    if spec.layer_type == 'labels':
+        levels = [x.astype('uint8') if x.dtype == bool else x for x in levels]
+    return levels
 
 
 def _lazy(level: Any) -> Any:
