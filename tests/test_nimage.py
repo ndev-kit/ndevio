@@ -369,7 +369,8 @@ class TestLayerMetadataProperties:
     ) -> None:
         img = nImage(resources_dir / CELLS3D2CH_OME_TIFF)
         meta = img.layer_attrs.metadata
-        assert meta['bioimage'] is img
+        assert meta['nimage'] is img
+        assert meta['bioimage'] is img  # the old key
         assert 'raw_image_metadata' in meta
         assert 'ome_metadata' in meta
 
@@ -1127,7 +1128,8 @@ class TestImageHelpers:
 def test_old_layer_properties_warn(name: str) -> None:
     img = nImage(np.zeros((4, 4)))
     with pytest.warns(
-        DeprecationWarning, match=rf'Use layer_attrs\.{name} instead'
+        FutureWarning,
+        match=rf'as early as 2027-Q2. Please use nImage\.layer_attrs\.{name} ',
     ) as record:
         old = getattr(img, f'layer_{name}')
     assert old is getattr(img.layer_attrs, name)

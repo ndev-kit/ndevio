@@ -221,7 +221,7 @@ class TestMetadata:
         self, image: FakeBioImage
     ) -> None:
         meta = build_layer_attrs(image, DIMS)
-        assert meta.metadata['bioimage'] is image
+        assert meta.metadata['nimage'] is image
         assert meta.metadata['raw_image_metadata'] == {'source': 'fake'}
 
     def test_includes_ome_metadata_when_available(

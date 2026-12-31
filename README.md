@@ -134,7 +134,7 @@ print(img.layer_data[0])      # e.g. the highest resolution array; a list is ret
 print(img.layer_attrs.scale)        # e.g., (1.0, 0.2, 0.2) - time interval + physical scale per dimension, napari ready
 print(img.layer_attrs.axis_labels)  # e.g., ('T', 'Y', 'X')
 print(img.layer_attrs.units)        # e.g., ('s', 'µm', 'µm')
-print(img.layer_attrs.metadata)     # e.g., a dictionary containing the 1) full BioImage object, 2) raw_image metadata and 3) OME metadata (if parsed) - accessible via `viewer.layers[n].metadata`
+print(img.layer_attrs.metadata)     # e.g., a dictionary containing the 1) nImage itself, 2) raw_image metadata and 3) OME metadata (if parsed) - accessible via `viewer.layers[n].metadata`
 
 # A convenience method to get napari LayerDataTuples with nImage metadata for napari
 viewer = Viewer()

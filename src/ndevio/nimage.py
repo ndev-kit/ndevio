@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import math
-import warnings
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
@@ -12,6 +11,7 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 import numpy as np
 from bioio import BioImage
 
+from ._deprecation import warn_deprecated
 from .bioio_plugins._manager import raise_unsupported_with_suggestions
 from .utils._channel_display import display_from_ome, display_from_omero
 from .utils._colormap_utils import RGB
@@ -379,7 +379,7 @@ class nImage(BioImage):
 
         For an OME-TIFF bioio gives the ID, such as ``Image:0``.
         """
-        ome = self._resolved_metadata.metadata.get('ome_metadata')
+        ome = self.layer_attrs.metadata.get('ome_metadata')
         images = getattr(ome, 'images', ())
         i = self.current_scene_index
         name = images[i].name if i < len(images) else None
@@ -501,25 +501,45 @@ class nImage(BioImage):
     @property
     def layer_scale(self) -> tuple[float, ...]:
         """Deprecated since 0.11: use ``layer_attrs.scale``."""
-        _warn_moved('scale')
+        warn_deprecated(
+            'nImage.layer_scale',
+            'nImage.layer_attrs.scale',
+            since='0.11',
+            window='2027-Q2',
+        )
         return self.layer_attrs.scale
 
     @property
     def layer_axis_labels(self) -> tuple[str, ...]:
         """Deprecated since 0.11: use ``layer_attrs.axis_labels``."""
-        _warn_moved('axis_labels')
+        warn_deprecated(
+            'nImage.layer_axis_labels',
+            'nImage.layer_attrs.axis_labels',
+            since='0.11',
+            window='2027-Q2',
+        )
         return self.layer_attrs.axis_labels
 
     @property
     def layer_units(self) -> tuple[str | None, ...]:
         """Deprecated since 0.11: use ``layer_attrs.units``."""
-        _warn_moved('units')
+        warn_deprecated(
+            'nImage.layer_units',
+            'nImage.layer_attrs.units',
+            since='0.11',
+            window='2027-Q2',
+        )
         return self.layer_attrs.units
 
     @property
     def layer_metadata(self) -> dict[str, Any]:
         """Deprecated since 0.11: use ``layer_attrs.metadata``."""
-        _warn_moved('metadata')
+        warn_deprecated(
+            'nImage.layer_metadata',
+            'nImage.layer_attrs.metadata',
+            since='0.11',
+            window='2027-Q2',
+        )
         return self.layer_attrs.metadata
 
     @property
@@ -861,16 +881,6 @@ class nImage(BioImage):
             )
 
         return tuples
-
-
-def _warn_moved(name: str) -> None:
-    """Warn whoever read the property that calls this."""
-    warnings.warn(
-        f'nImage.layer_{name} is deprecated since ndevio 0.11 and will be '
-        f'removed in a later release. Use layer_attrs.{name} instead.',
-        DeprecationWarning,
-        stacklevel=3,
-    )
 
 
 def _as_label_ids(levels: list[ArrayLike]) -> list[ArrayLike]:

@@ -172,6 +172,9 @@ def _resolve_units(
 def _resolve_metadata(image: HasMetadata) -> dict[str, Any]:
     """Build the layer metadata dict, tolerating unparseable OME metadata."""
     meta: dict[str, Any] = {
+        'nimage': image,
+        # The old key, for the same object.  It can't warn, because napari
+        # copies this into a plain dict.  Remove it in 2027-Q2.
         'bioimage': image,
         'raw_image_metadata': image.metadata,
     }
