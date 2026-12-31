@@ -101,9 +101,14 @@ class nImage(BioImage):
             super().__init__(image, reader=reader, **kwargs)
         except UnsupportedFileFormatError:
             # With an explicit reader, bioio's error already says what failed.
-            if reader is None and isinstance(image, str | Path):
+            if reader is not None or not isinstance(image, str | Path):
+                raise
+            from .bioio_plugins._bioformats2raw import reader_for
+
+            reader = reader_for(image, kwargs.get('fs_kwargs'))
+            if reader is None:
                 raise_unsupported_with_suggestions(image)
-            raise
+            super().__init__(image, reader=reader, **kwargs)
 
         # Load one YX plane per dask task by default, so moving through Z
         # doesn't load the whole volume.  This is set here and not passed to
