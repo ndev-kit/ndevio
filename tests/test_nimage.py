@@ -7,6 +7,7 @@ from unittest import mock
 
 import numpy as np
 import pytest
+import xarray as xr
 from bioio_base.exceptions import UnsupportedFileFormatError
 
 from ndevio import nImage
@@ -515,6 +516,21 @@ class TestGetLayerDataTuples:
         assert colormaps[1] == MULTI_CHANNEL_CYCLE[1]  # magenta
         assert colormaps[2] == MULTI_CHANNEL_CYCLE[2]  # yellow
         assert colormaps[3] == MULTI_CHANNEL_CYCLE[3]  # blue
+
+    @pytest.mark.parametrize(
+        ('images', 'expected'),
+        [('b', ['gray']), ('ac', ['magenta', 'green'])],
+    )
+    def test_labels_channels_take_no_color(self, images, expected):
+        data = xr.DataArray(
+            np.zeros((3, 10, 10), dtype='uint8'),
+            dims=['C', 'Y', 'X'],
+            coords={'C': ['a', 'b', 'c']},
+        )
+        types = {c: 'image' if c in images else 'labels' for c in 'abc'}
+        layers = nImage(data).get_layer_data_tuples(channel_types=types)
+        colormaps = [kw['colormap'] for _, kw, t in layers if t == 'image']
+        assert colormaps == expected
 
     def test_auto_detect_labels_from_channel_name(self, resources_dir: Path):
         """Test that channels with label-like names are detected as labels."""

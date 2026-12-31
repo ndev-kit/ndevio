@@ -778,12 +778,11 @@ class nImage(BioImage):
         ):
             default_colors = [{'colormap': color} for color in RGB]
         else:
-            default_colors = [{}] * total_channels
+            default_colors = [{}] * len(layer_types)
 
         tuples: list[LayerDataTuple] = []
-        for i in range(total_channels):
+        for i, effective_type in enumerate(layer_types):
             channel_name = channel_names[i]
-            effective_type = layer_types[i]
 
             # Slice along channel axis for each resolution level
             slices: list[slice | int] = [slice(None)] * ref.ndim
@@ -811,8 +810,9 @@ class nImage(BioImage):
                     scale=scale,
                     axis_labels=axis_labels,
                     units=units,
-                    channel_idx=i,
-                    total_channels=total_channels,
+                    # Labels take no color: one image next to them is gray.
+                    channel_idx=layer_types[:i].count('image'),
+                    total_channels=layer_types.count('image'),
                     extra_kwargs=extra_kwargs,
                 )
             )
