@@ -139,7 +139,6 @@ project-excludes = [
     "tests/test_sampledata/test_sampledata.py",
     "tests/test_settings.py",
     "tests/test_utils/test_helpers.py",
-    "tests/test_utils/test_layer_metadata.py",
     "tests/test_utils/test_layer_utils.py",
     "tests/test_version.py",
     "tests/test_widgets/test_plugin_installer_widget.py",
