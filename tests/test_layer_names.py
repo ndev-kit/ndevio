@@ -106,3 +106,16 @@ def test_scenes(scenes: tuple[str, ...], middle: str) -> None:
         mock.patch.object(nImage, 'path_stem', 'cells'),
     ):
         assert img.layer_names == [f'{middle} :: cells']
+
+
+def test_scenes_have_their_ome_names(tmp_path: Path) -> None:
+    """The same names as in the ID, where bioio gives ``Image:0``."""
+    path = tmp_path / 'plate.ome.tif'
+    with tifffile.TiffWriter(path, ome=True) as tif:
+        tif.write(PIXELS, metadata={'axes': 'YX', 'Name': 'A1'})
+        tif.write(PIXELS, metadata={'axes': 'YX'})
+    img = nImage(path)
+    assert img.layer_names == ['A1 :: plate']
+    assert img.create_id_string('plate') == 'plate__0__A1'
+    img.set_scene(1)
+    assert img.layer_names == ['scene1 :: plate']

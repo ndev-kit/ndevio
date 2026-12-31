@@ -383,16 +383,17 @@ class nImage(BioImage):
         )
 
     @property
-    def _scene_name(self) -> str:
-        """The current scene's name in the OME metadata, or bioio's name.
+    def _scene_names(self) -> list[str]:
+        """Each scene's name in the OME metadata, or else bioio's name.
 
         For an OME-TIFF bioio gives the ID, such as ``Image:0``.
         """
         ome = self.layer_attrs.metadata.get('ome_metadata')
-        images = getattr(ome, 'images', ())
-        i = self.current_scene_index
-        name = images[i].name if i < len(images) else None
-        return self.current_scene if name is None else name
+        names = [image.name for image in getattr(ome, 'images', ())]
+        return [
+            scene if i >= len(names) or names[i] is None else names[i]
+            for i, scene in enumerate(self.scenes)
+        ]
 
     @property
     def path_stem(self) -> str:
@@ -440,10 +441,12 @@ class nImage(BioImage):
         """
         if len(self.scenes) == 1:
             return self.path_stem
-        i, scene = self.current_scene_index, self.current_scene
-        if scene in (str(i), f'Image:{i}'):
+        i, scenes = self.current_scene_index, self._scene_names
+        scene = scenes[i]
+        # tifffile names them Image0
+        if scene in ('', str(i), f'Image:{i}', f'Image{i}'):
             scene = f'scene{i}'
-        elif self.scenes.count(scene) > 1:
+        elif scenes.count(scene) > 1:
             scene = f'{i} :: {scene}'
         return f'{scene} :: {self.path_stem}'
 
@@ -635,7 +638,8 @@ class nImage(BioImage):
         'test__0__Image:0'
 
         """
-        return f'{identifier}__{self.current_scene_index}__{self._scene_name}'
+        i = self.current_scene_index
+        return f'{identifier}__{i}__{self._scene_names[i]}'
 
     def get_layer_data_tuples(
         self,
