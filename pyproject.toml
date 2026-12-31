@@ -41,6 +41,7 @@ dependencies = [
     "bioio-tifffile>=1.3",  # a backup tifffile reader with better performance than imageio
     "bioio-imageio>=1.3",
     "zarr>=3.1.3",  # tifffile's ZarrTiffStore needs set_partial_values/supports_partial_writes
+    "yaozarrs>=0.5",  # converts OME-Zarr 0.6 metadata, which bioio-ome-zarr can't read
     "napari-plugin-manager>=0.1.7",  # Renamed to PYPI from PIP for tool selection https://github.com/napari/napari-plugin-manager/pull/176
     "pooch>=1.8",  # for downloading sample data from remote URLs
 ]
@@ -61,7 +62,6 @@ dev = [
     "npe2>=0.9.0",  # for testing plugin settings
     "bioio-czi>=2.0",  # Include an additional priority reader for development/testing
     "prek>=0.3",  # runs the pre-commit hooks
-    "yaozarrs>=0.5",  # checks that the OME-Zarrs we write are valid
 ]
 
 [project.entry-points."napari.manifest"]

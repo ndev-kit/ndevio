@@ -18,13 +18,20 @@ OME-Zarr spec version differences handled here:
   We normalise string-axes to dict-axes **in-place** on the reader metadata
   so all downstream code works transparently.
 
-- **v0.4+**: ``axes`` is a list of dicts — no patching needed.
+- **v0.4/v0.5**: ``axes`` is a list of dicts — no patching needed.
+
+- **v0.6**: The axes are in ``coordinateSystems``, and ``datasets`` entries
+  have another kind of transformation.  We convert each multiscale to v0.5.
+  Everything else ndevio reads (``omero``, ``image-label``, ``labels``,
+  ``series``) is the same in both.
 """
 
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+import warnings
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any
 
 logger = logging.getLogger(__name__)
 
@@ -47,13 +54,59 @@ def apply_ome_zarr_compat_patches(reader: OmeZarrReader) -> None:
     Currently handles:
     - v0.1/v0.2 stores (warning only — no ``coordinateTransformations``)
     - v0.3 stores (normalise string-axes to dict-axes in-place)
+    - v0.6 stores (convert the multiscales to v0.5)
 
     Parameters
     ----------
     reader : OmeZarrReader
     """
+    reader._multiscales_metadata = [
+        multiscale_as_v05(m) for m in reader._multiscales_metadata
+    ]
     _normalize_v03_string_axes(reader)
     _warn_if_no_coordinate_transforms(reader)
+
+
+def multiscale_as_v05(multiscale: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Convert a v0.6 multiscale to v0.5.
+
+    Any other comes back as it is.  So does one that can't be converted, with a
+    warning in the log.
+    """
+    if 'coordinateSystems' not in multiscale or 'axes' in multiscale:
+        return multiscale
+    try:
+        # Slow to import, so only for the stores that need it.
+        from yaozarrs import convert_version, v06
+
+        with warnings.catch_warnings():
+            # It also warns about what makes no difference here, like
+            # ``discrete`` axes.  What does is logged below.
+            warnings.simplefilter('ignore')
+            model = v06.Multiscale.model_validate(multiscale)
+            converted = convert_version(model, '0.5').model_dump()
+    except Exception as e:  # noqa: BLE001 - other people's files
+        logger.warning(
+            'Could not read the OME-Zarr 0.6 metadata, so scale, units and '
+            'axes may be missing or wrong: %s',
+            e,
+        )
+        return multiscale
+
+    # The levels only have a scale and a translation.  Anything else leads to
+    # another coordinate system, such as the microscope's stage.
+    ignored = {
+        t.type
+        for t in model.coordinateTransformations or ()
+        if t.type != 'identity'
+    }
+    if ignored:
+        logger.warning(
+            'This OME-Zarr can also be placed in other coordinate systems '
+            '(by %s). ndevio opens it in its own, without that.',
+            ', '.join(sorted(ignored)),
+        )
+    return converted
 
 
 def _normalize_v03_string_axes(reader: OmeZarrReader) -> None:
