@@ -6,6 +6,8 @@ This module tests:
 - BIOIO_PLUGINS: the plugin metadata registry
 """
 
+from __future__ import annotations
+
 import pytest
 
 
@@ -22,14 +24,16 @@ class TestSuggestPluginsForPath:
             ('test.xyz', []),  # Unsupported returns empty
         ],
     )
-    def test_extension_to_plugin_mapping(self, filename, expected_plugins):
+    def test_extension_to_plugin_mapping(
+        self, filename: str, expected_plugins: list[str]
+    ) -> None:
         """Test that file extensions map to correct plugin suggestions."""
         from ndevio.bioio_plugins._utils import suggest_plugins_for_path
 
         plugins = suggest_plugins_for_path(filename)
         assert plugins == expected_plugins
 
-    def test_tiff_suggests_multiple_plugins(self):
+    def test_tiff_suggests_multiple_plugins(self) -> None:
         """Test that TIFF files suggest all TIFF-compatible plugins."""
         from ndevio.bioio_plugins._utils import suggest_plugins_for_path
 
@@ -44,7 +48,7 @@ class TestSuggestPluginsForPath:
 class TestFormatPluginInstallationMessage:
     """Test format_plugin_installation_message function."""
 
-    def test_message_with_installable_plugins(self):
+    def test_message_with_installable_plugins(self) -> None:
         """Test message includes plugin name and install command."""
         from ndevio.bioio_plugins._utils import (
             format_plugin_installation_message,
@@ -60,7 +64,7 @@ class TestFormatPluginInstallationMessage:
         assert 'bioio-nd2' in message
         assert 'pip install' in message or 'conda install' in message
 
-    def test_message_for_unsupported_extension(self):
+    def test_message_for_unsupported_extension(self) -> None:
         """Test message for extension with no known plugins."""
         from ndevio.bioio_plugins._utils import (
             format_plugin_installation_message,
