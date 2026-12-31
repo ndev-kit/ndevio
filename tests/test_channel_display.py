@@ -6,8 +6,10 @@ import numpy as np
 import pytest
 import zarr
 from bioio_ome_tiff.writers import OmeTiffWriter
+from napari.layers import Image
 
 from ndevio import nImage
+from ndevio._napari_reader import napari_reader_function
 
 CYCLE = ['cyan', 'magenta', 'yellow']
 RGB = ['FF0000', '00FF00', '0000FF']
@@ -19,9 +21,9 @@ def _window(start, end, low=0, high=65535):
 
 @pytest.fixture
 def make_store(tmp_path):
-    """Write a CYX uint16 store with these ``omero`` channels."""
+    """Write a CYX store with these ``omero`` channels."""
 
-    def _make(channels, *, version='0.5', levels=1, n=3):
+    def _make(channels, *, version='0.5', levels=1, n=3, dtype='uint16'):
         path = tmp_path / 'image.ome.zarr'
         root = zarr.open_group(
             path, mode='w', zarr_format=2 if version == '0.4' else 3
@@ -31,9 +33,9 @@ def make_store(tmp_path):
             size = 16 // 2**level
             root.create_array(
                 str(level),
-                data=np.arange(n * size * size, dtype='uint16').reshape(
-                    n, size, size
-                ),
+                data=np.arange(n * size * size)
+                .reshape(n, size, size)
+                .astype(dtype),
             )
             scale = [1.0, 2.0**level, 2.0**level]
             datasets.append(
@@ -109,6 +111,67 @@ def test_defaults_apply_when_nothing_was_chosen(make_store, channels):
 
     assert [kw['colormap'] for kw in layers] == CYCLE
     assert not any('contrast_limits' in kw for kw in layers)
+
+
+@pytest.mark.parametrize('levels', [1, 2])
+@pytest.mark.parametrize(
+    'channels',
+    [
+        pytest.param(None, id='no omero'),
+        pytest.param([{'color': 'FFFFFF'}] * 3, id='all white'),
+    ],
+)
+def test_three_uint8_channels_open_as_a_photo(make_store, channels, levels):
+    path = make_store(channels, dtype='uint8', levels=levels)
+
+    layers = [
+        Image(d, **kw) for d, kw, _ in nImage(path).get_layer_data_tuples()
+    ]
+
+    assert [layer.colormap.name for layer in layers] == [
+        'red',
+        'green',
+        'blue',
+    ]
+    # Stretching the channels separately would change the photo's colours.
+    assert [tuple(layer.contrast_limits) for layer in layers] == [(0, 255)] * 3
+
+
+@pytest.mark.parametrize(
+    ('channels', 'dtype', 'expected'),
+    [
+        pytest.param([{}] * 3, 'uint16', CYCLE, id='uint16'),
+        pytest.param([{}] * 2, 'uint8', ['magenta', 'green'], id='two'),
+        pytest.param([{}] * 4, 'uint8', [*CYCLE, 'blue'], id='four'),
+        pytest.param(
+            [{}, {'color': '00FF00'}, {}],
+            'uint8',
+            ['cyan', '#00ff00', 'yellow'],
+            id='one stored color',
+        ),
+        pytest.param(
+            [{'label': 'a'}, {'label': 'b'}, {'label': 'mask'}],
+            'uint8',
+            ['cyan', 'magenta', None],
+            id='one labels channel',
+        ),
+    ],
+)
+def test_other_channels_are_not_a_photo(make_store, channels, dtype, expected):
+    layers = _layers(make_store(channels, n=len(channels), dtype=dtype))
+
+    assert [kw.get('colormap') for kw in layers] == expected
+
+
+def test_channel_kwargs_win_over_photo_colors(make_store):
+    channels = [{'label': n} for n in 'abc']
+
+    layers = _layers(
+        make_store(channels, dtype='uint8'),
+        channel_kwargs={'b': {'colormap': 'magma'}},
+    )
+
+    assert [kw['colormap'] for kw in layers] == ['red', 'magma', 'blue']
 
 
 def test_zarr_colors_may_start_with_a_hash(make_store):
@@ -246,3 +309,61 @@ def test_ome_tiff_colors_follow_the_scene(tmp_path):
 
     ((_, kwargs, _),) = img.get_layer_data_tuples()
     assert kwargs['colormap'] == '#0000ff'
+
+
+def test_opening_says_when_black_is_replaced_or_all_is_hidden(make_store):
+    channels = [
+        {'color': c, 'active': False} for c in ('000000', '00FF00', '0000FF')
+    ]
+    img = nImage(make_store(channels))
+
+    img.get_layer_data_tuples()
+
+    black, hidden = img._notes
+    assert 'stored as black' in black
+    assert 'stored as hidden' in hidden
+
+
+def _two_scenes(tmp_path):
+    """Only the first scene has a black channel."""
+    path = tmp_path / 'scenes.ome.tiff'
+    OmeTiffWriter.save(
+        [np.ones((1, 8, 8), 'uint16')] * 2,
+        path,
+        dim_order=['CYX', 'CYX'],
+        channel_colors=[[[0, 0, 0]], [[0, 0, 255]]],
+    )
+    return path
+
+
+def test_notes_are_about_the_layers_made_last(tmp_path):
+    img = nImage(_two_scenes(tmp_path))
+    img.get_layer_data_tuples()
+    assert len(img._notes) == 1
+
+    img.set_scene(1)
+    img.get_layer_data_tuples()
+
+    assert img._notes == []
+
+
+def test_opening_all_scenes_keeps_the_notes_of_each(tmp_path, monkeypatch):
+    shown = []
+    monkeypatch.setattr('ndevio._napari_reader._show_notes', shown.extend)
+
+    layers = napari_reader_function(
+        _two_scenes(tmp_path), open_all_scenes=True
+    )
+
+    assert len(layers) == 2
+    (note,) = shown
+    assert 'stored as black' in note
+
+
+def test_opening_says_nothing_about_ordinary_channels(make_store):
+    channels = [{'color': c, 'active': c != '00FF00'} for c in RGB]
+    img = nImage(make_store(channels))
+
+    img.get_layer_data_tuples()
+
+    assert img._notes == []

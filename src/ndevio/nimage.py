@@ -12,6 +12,7 @@ from bioio import BioImage
 
 from .bioio_plugins._manager import raise_unsupported_with_suggestions
 from .utils._channel_display import display_from_ome, display_from_omero
+from .utils._colormap_utils import RGB
 from .utils._layer_metadata import LayerMetadata, build_layer_metadata
 from .utils._layer_utils import (
     build_layer_tuple,
@@ -498,8 +499,10 @@ class nImage(BioImage):
         metadata = self._resolved_metadata.metadata
         # Only OME-Zarr readers give a zarr group's metadata, with attributes.
         attrs = getattr(metadata['raw_image_metadata'], 'attributes', None)
-        return display_from_omero(attrs, self.dtype) or display_from_ome(
-            metadata.get('ome_metadata'), self.current_scene_index
+        return display_from_omero(
+            attrs, self.dtype, self._notes
+        ) or display_from_ome(
+            metadata.get('ome_metadata'), self.current_scene_index, self._notes
         )
 
     @property
@@ -579,12 +582,12 @@ class nImage(BioImage):
 
         """
         self._notes = []
-        return [
-            *self._channel_layer_tuples(
-                layer_type, channel_types, channel_kwargs
-            ),
-            *self._label_layer_tuples(),
-        ]
+        channels = self._channel_layer_tuples(
+            layer_type, channel_types, channel_kwargs
+        )
+        if all(kwargs.get('visible') is False for _, kwargs, _ in channels):
+            self._notes.append('Every channel is stored as hidden.')
+        return [*channels, *self._label_layer_tuples()]
 
     def _label_layer_tuples(self) -> list[LayerDataTuple]:
         """Labels layers for the label images inside an OME-Zarr image."""
@@ -706,16 +709,33 @@ class nImage(BioImage):
         channel_axis = ref.dims.index(channel_dim)
         total_channels = ref.shape[channel_axis]
 
-        tuples: list[LayerDataTuple] = []
-        for i in range(total_channels):
-            channel_name = channel_names[i]
-            effective_type = resolve_layer_type(
+        layer_types = [
+            resolve_layer_type(
                 global_override=layer_type,
                 channel_types=channel_types,
-                channel_name=channel_name,
+                channel_name=channel_names[i],
                 path_stem=self.path_stem,
                 recorded=recorded[i] if i < len(recorded) else None,
             )
+            for i in range(total_channels)
+        ]
+
+        # Slide scans are often stored as a photo split into three plain
+        # channels, with nothing in the file saying so.  napari shows uint8
+        # at its full range, so the photo's colours come out right.
+        if (
+            ref.dtype == 'uint8'
+            and layer_types == ['image'] * 3
+            and not any('colormap' in kwargs for kwargs in display)
+        ):
+            default_colors = [{'colormap': color} for color in RGB]
+        else:
+            default_colors = [{}] * total_channels
+
+        tuples: list[LayerDataTuple] = []
+        for i in range(total_channels):
+            channel_name = channel_names[i]
+            effective_type = layer_types[i]
 
             # Slice along channel axis for each resolution level
             slices: list[slice | int] = [slice(None)] * ref.ndim
@@ -723,6 +743,7 @@ class nImage(BioImage):
             channel_data = [arr[tuple(slices)] for arr in data]
 
             extra_kwargs = {
+                **default_colors[i],
                 **(
                     display[i]
                     if i < len(display) and effective_type == 'image'
