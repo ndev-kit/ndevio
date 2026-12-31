@@ -27,27 +27,19 @@ IMG = nImage(np.zeros((2, 2)))
 def _warns(name: str) -> pytest.WarningsRecorder:
     """Expect the deprecation warning of one function in ndevio.helpers."""
     return pytest.warns(
-        DeprecationWarning, match=rf'^ndevio\.helpers\.{name} is deprecated'
+        FutureWarning, match=rf'^ndevio\.helpers\.{name} is deprecated'
     )
 
 
 @pytest.mark.parametrize(
     ('name', 'args', 'instead'),
     [
-        ('get_directory_and_files', (), 'Use nbatch.discover_files instead, '),
-        ('get_channel_names', (IMG,), 'Use img.get_channel_names() instead'),
-        (
-            'get_squeezed_dim_order',
-            (IMG,),
-            'Use img.get_squeezed_dim_order() instead',
-        ),
-        (
-            'create_id_string',
-            (IMG, 'id'),
-            'Use img.create_id_string(identifier) instead',
-        ),
-        ('check_for_missing_files', ([],), 'There is no replacement.'),
-        ('elide_string', ('text',), 'There is no replacement.'),
+        ('get_directory_and_files', (), 'nbatch.discover_files'),
+        ('get_channel_names', (IMG,), 'nImage.channel_names'),
+        ('get_squeezed_dim_order', (IMG,), 'nImage.squeezed_dims'),
+        ('create_id_string', (IMG, 'id'), 'nImage.create_id_string'),
+        ('check_for_missing_files', ([],), 'There is no direct replacement.'),
+        ('elide_string', ('text',), 'There is no direct replacement.'),
     ],
 )
 def test_every_function_warns(
@@ -56,7 +48,9 @@ def test_every_function_warns(
     with _warns(name) as record:
         getattr(helpers, name)(*args)
     assert len(record) == 1
-    assert instead in str(record[0].message)
+    message = str(record[0].message)
+    assert 'as early as 2027-Q2' in message
+    assert instead in message
     assert record[0].filename == __file__
 
 
@@ -68,7 +62,7 @@ def test_importing_does_not_warn() -> None:
 
 
 def test_plain_bioimage() -> None:
-    """The functions take a BioImage, which doesn't have the methods."""
+    """The functions take a BioImage too, which lacks the replacements."""
     img = BioImage(np.zeros((1, 2, 5, 10, 10)), channel_names=['a', 'b'])
     with _warns('get_channel_names'):
         assert get_channel_names(img) == ['a', 'b']

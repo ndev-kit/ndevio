@@ -2,7 +2,7 @@
 Helper functions for file handling and image processing.
 
 .. deprecated:: 0.11
-    This module will be removed in a later release. Each function's warning
+    This module may be removed as early as 2027-Q2. Each function's warning
     says what to use instead.
 
 Functions
@@ -17,11 +17,10 @@ elide_string : Elide a string if it exceeds the specified length.
 
 from __future__ import annotations
 
-import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import _image_info
+from .._deprecation import warn_deprecated
 
 if TYPE_CHECKING:
     from bioio import BioImage
@@ -36,16 +35,6 @@ __all__ = [
     'get_directory_and_files',
     'get_squeezed_dim_order',
 ]
-
-
-def _warn_deprecated(name: str, instead: str) -> None:
-    """Warn whoever called the public function that calls this."""
-    warnings.warn(
-        f'ndevio.helpers.{name} is deprecated since ndevio 0.11 and will be '
-        f'removed in a later release. {instead}',
-        DeprecationWarning,
-        stacklevel=3,
-    )
 
 
 def get_directory_and_files(
@@ -72,10 +61,11 @@ def get_directory_and_files(
         A tuple containing the directory path and a list of file paths.
 
     """
-    _warn_deprecated(
-        'get_directory_and_files',
-        'Use nbatch.discover_files instead, with patterns such as "*.tif". '
-        'It raises an error when it finds no files.',
+    warn_deprecated(
+        'ndevio.helpers.get_directory_and_files',
+        'nbatch.discover_files, with patterns such as "*.tif",',
+        since='0.11',
+        window='2027-Q2',
     )
     if pattern is None:
         pattern = [
@@ -135,11 +125,17 @@ def get_channel_names(img: nImage | BioImage) -> list[str]:
         The channel names.
 
     """
-    _warn_deprecated(
-        'get_channel_names',
-        'Use img.get_channel_names() instead, where img is an nImage.',
+    warn_deprecated(
+        'ndevio.helpers.get_channel_names',
+        'nImage.channel_names',
+        since='0.11',
+        window='2027-Q2',
     )
-    return _image_info.channel_names(img)
+    if 'S' in img.dims.order:
+        return ['red', 'green', 'blue']
+    # Ensure we have plain Python strings, not numpy string types
+    # pyrefly: ignore[unnecessary-type-conversion]
+    return [str(c) for c in img.channel_names]
 
 
 def get_squeezed_dim_order(
@@ -162,11 +158,17 @@ def get_squeezed_dim_order(
         A string containing the squeezed dimensions.
 
     """
-    _warn_deprecated(
-        'get_squeezed_dim_order',
-        'Use img.get_squeezed_dim_order() instead, where img is an nImage.',
+    warn_deprecated(
+        'ndevio.helpers.get_squeezed_dim_order',
+        'nImage.squeezed_dims',
+        since='0.11',
+        window='2027-Q2',
     )
-    return _image_info.squeezed_dim_order(img, skip_dims)
+    if isinstance(skip_dims, str):
+        skip_dims = (skip_dims,)
+    return ''.join(
+        {k: v for k, v in img.dims.items() if v > 1 and k not in skip_dims}
+    )
 
 
 def create_id_string(img: nImage | BioImage, identifier: str) -> str:
@@ -191,11 +193,23 @@ def create_id_string(img: nImage | BioImage, identifier: str) -> str:
     'test__0__Scene:0'
 
     """
-    _warn_deprecated(
-        'create_id_string',
-        'Use img.create_id_string(identifier) instead, where img is an nImage.',
+    warn_deprecated(
+        'ndevio.helpers.create_id_string',
+        'nImage.create_id_string',
+        since='0.11',
+        window='2027-Q2',
     )
-    return _image_info.id_string(img, identifier)
+    scene_idx = img.current_scene_index
+    # Use ome_metadata.name because this gets saved with OmeTiffWriter
+    try:
+        if img.ome_metadata.images[scene_idx].name is None:
+            scene = img.current_scene
+        else:
+            scene = img.ome_metadata.images[scene_idx].name
+    except NotImplementedError:
+        scene = img.current_scene  # not useful with OmeTiffReader, atm
+    id_string = f'{identifier}__{scene_idx}__{scene}'
+    return id_string
 
 
 def check_for_missing_files(
@@ -217,7 +231,11 @@ def check_for_missing_files(
         List of tuples containing (file_name, directory_name) for missing files.
 
     """
-    _warn_deprecated('check_for_missing_files', 'There is no replacement.')
+    warn_deprecated(
+        'ndevio.helpers.check_for_missing_files',
+        since='0.11',
+        window='2027-Q2',
+    )
     missing_files = []
     for file in files:
         for directory in directories:
@@ -260,7 +278,11 @@ def elide_string(
         If location is not 'start', 'middle', or 'end'.
 
     """
-    _warn_deprecated('elide_string', 'There is no replacement.')
+    warn_deprecated(
+        'ndevio.helpers.elide_string',
+        since='0.11',
+        window='2027-Q2',
+    )
     # If the string is already shorter than the max length, return it
     if len(input_string) <= max_length:
         return input_string

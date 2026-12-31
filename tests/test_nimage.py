@@ -1089,24 +1089,27 @@ class TestSamplesDim:
 
 
 class TestImageHelpers:
-    """The methods that replace the functions in ndevio.helpers."""
+    """What replaces the functions in ndevio.helpers."""
 
     def test_channel_names(self) -> None:
         img = nImage(np.zeros((1, 2, 1, 4, 4)), channel_names=['a', 'b'])
-        names = img.get_channel_names()
-        assert names == ['a', 'b']
-        assert all(type(name) is str for name in names)
+        assert img.channel_names == ['a', 'b']
+        assert all(type(name) is str for name in img.channel_names)
 
     def test_channel_names_rgb(self, resources_dir: Path) -> None:
+        """Every name is a channel that can be read."""
         img = nImage(resources_dir / RGB_TIFF)
-        assert img.get_channel_names() == ['red', 'green', 'blue']
+        assert len(img.channel_names) == img.dims.C == 1
 
-    def test_squeezed_dim_order(self) -> None:
-        img = nImage(np.zeros((1, 2, 5, 10, 10)))
-        assert img.get_squeezed_dim_order() == 'ZYX'
-        assert img.get_squeezed_dim_order(skip_dims='Z') == 'CYX'
-        assert img.get_squeezed_dim_order(skip_dims=['C', 'Z']) == 'YX'
-        assert img.get_squeezed_dim_order(skip_dims=()) == 'CZYX'
+    @pytest.mark.parametrize(
+        ('shape', 'dims'),
+        [((1, 2, 5, 10, 10), 'ZYX'), ((3, 2, 1, 10, 10), 'TYX')],
+    )
+    def test_squeezed_dims(self, shape: tuple[int, ...], dims: str) -> None:
+        assert nImage(np.zeros(shape)).squeezed_dims == dims
+
+    def test_squeezed_dims_rgb(self, resources_dir: Path) -> None:
+        assert nImage(resources_dir / RGB_TIFF).squeezed_dims == 'YX'
 
     def test_id_string_without_ome_metadata(self) -> None:
         img = nImage(np.zeros((2, 2)))

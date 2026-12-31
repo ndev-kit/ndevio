@@ -710,12 +710,18 @@ class UtilitiesContainer(ScrollableContainer[Widget]):
         self._dim_shape.value = dims.group(1) if dims else ''
         self._num_scenes_label.value = str(len(img.scenes))
 
-        self._squeezed_dims_order = img.get_squeezed_dim_order()
+        self._squeezed_dims_order = img.squeezed_dims
         dims_tuple = tuple(d for d in self._squeezed_dims_order)
         self._squeezed_dims = img.dims[dims_tuple]
 
         if update_channel_names:
-            self._channel_names.value = repr(img.get_channel_names())
+            # saved without a Samples dim, colours become channels
+            names = (
+                ['red', 'green', 'blue']
+                if 'S' in img.dims.order
+                else img.channel_names
+            )
+            self._channel_names.value = repr(names)
         if update_scale:
             self._scale_tuple.value = (
                 img.physical_pixel_sizes.Z or 1,

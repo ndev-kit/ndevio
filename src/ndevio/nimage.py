@@ -12,7 +12,6 @@ import numpy as np
 from bioio import BioImage
 
 from .bioio_plugins._manager import raise_unsupported_with_suggestions
-from .utils import _image_info
 from .utils._channel_display import display_from_ome, display_from_omero
 from .utils._colormap_utils import RGB
 from .utils._layer_metadata import LayerMetadata, build_layer_metadata
@@ -352,6 +351,40 @@ class nImage(BioImage):
         )
 
     @property
+    def channel_names(self) -> list[str]:
+        """The channel names, as plain strings (bioio can give numpy ones)."""
+        # pyrefly: ignore[unnecessary-type-conversion]
+        return [str(name) for name in super().channel_names]
+
+    @property
+    def squeezed_dims(self) -> str:
+        """The dimensions longer than 1, without channels and samples.
+
+        Examples
+        --------
+        >>> nImage("zstack.tiff").squeezed_dims  # T=1, C=2, Z=5, Y=10, X=10
+        'ZYX'
+
+        """
+        return ''.join(
+            dim
+            for dim, size in self.dims.items()
+            if size > 1 and dim not in ('C', SAMPLES_DIM)
+        )
+
+    @property
+    def _scene_name(self) -> str:
+        """The current scene's name in the OME metadata, or bioio's name.
+
+        For an OME-TIFF bioio gives the ID, such as ``Image:0``.
+        """
+        ome = self._resolved_metadata.metadata.get('ome_metadata')
+        images = getattr(ome, 'images', ())
+        i = self.current_scene_index
+        name = images[i].name if i < len(images) else None
+        return self.current_scene if name is None else name
+
+    @property
     def path_stem(self) -> str:
         """Filename stem derived from path or URI, used in layer names.
 
@@ -576,42 +609,9 @@ class nImage(BioImage):
             self.dims.C,
         )
 
-    def get_channel_names(self) -> list[str]:
-        """
-        Get the channel names as plain strings.
-
-        Returns
-        -------
-        list of str
-            The channel names, or ``['red', 'green', 'blue']`` if the image
-            has a Samples (``S``) dimension.
-
-        """
-        return _image_info.channel_names(self)
-
-    def get_squeezed_dim_order(
-        self,
-        skip_dims: tuple[str, ...] | list[str] | str = ('C', 'S'),
-    ) -> str:
-        """
-        Get the dimensions that are longer than 1, in order.
-
-        Parameters
-        ----------
-        skip_dims : tuple of str or list of str or str
-            Dimensions to leave out. Defaults to ``('C', 'S')``.
-
-        Returns
-        -------
-        str
-            The remaining dimensions, such as ``'ZYX'``.
-
-        """
-        return _image_info.squeezed_dim_order(self, skip_dims)
-
     def create_id_string(self, identifier: str) -> str:
         """
-        Create an ID string for the current scene.
+        Create an ID string for the current scene, to name saved files.
 
         Parameters
         ----------
@@ -630,7 +630,7 @@ class nImage(BioImage):
         'test__0__Image:0'
 
         """
-        return _image_info.id_string(self, identifier)
+        return f'{identifier}__{self.current_scene_index}__{self._scene_name}'
 
     def get_layer_data_tuples(
         self,
