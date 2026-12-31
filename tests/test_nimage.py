@@ -12,6 +12,7 @@ import pytest
 import tifffile
 import xarray as xr
 from bioio_base.exceptions import UnsupportedFileFormatError
+from bioio_ome_tiff.writers import OmeTiffWriter
 
 from ndevio import nImage
 
@@ -1085,3 +1086,34 @@ class TestSamplesDim:
         for layer in layers:
             assert not layer.rgb
             assert layer.data.shape == (5, 16, 16)
+
+
+class TestImageHelpers:
+    """The methods that replace the functions in ndevio.helpers."""
+
+    def test_channel_names(self) -> None:
+        img = nImage(np.zeros((1, 2, 1, 4, 4)), channel_names=['a', 'b'])
+        names = img.get_channel_names()
+        assert names == ['a', 'b']
+        assert all(type(name) is str for name in names)
+
+    def test_channel_names_rgb(self, resources_dir: Path) -> None:
+        img = nImage(resources_dir / RGB_TIFF)
+        assert img.get_channel_names() == ['red', 'green', 'blue']
+
+    def test_squeezed_dim_order(self) -> None:
+        img = nImage(np.zeros((1, 2, 5, 10, 10)))
+        assert img.get_squeezed_dim_order() == 'ZYX'
+        assert img.get_squeezed_dim_order(skip_dims='Z') == 'CYX'
+        assert img.get_squeezed_dim_order(skip_dims=['C', 'Z']) == 'YX'
+        assert img.get_squeezed_dim_order(skip_dims=()) == 'CZYX'
+
+    def test_id_string_without_ome_metadata(self) -> None:
+        img = nImage(np.zeros((2, 2)))
+        assert img.create_id_string('test_id') == 'test_id__0__Image:0'
+
+    def test_id_string_uses_the_ome_name(self, tmp_path: Path) -> None:
+        path = tmp_path / 'test.tiff'
+        OmeTiffWriter.save(np.zeros((2, 2)), path, image_name='test_image')
+        img = nImage(path)
+        assert img.create_id_string('test_id') == 'test_id__0__test_image'

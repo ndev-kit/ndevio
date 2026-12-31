@@ -21,6 +21,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from . import _image_info
+
 if TYPE_CHECKING:
     from bioio import BioImage
 
@@ -118,11 +120,7 @@ def get_channel_names(img: nImage | BioImage) -> list[str]:
         The channel names.
 
     """
-    if 'S' in img.dims.order:
-        return ['red', 'green', 'blue']
-    # Ensure we have plain Python strings, not numpy string types
-    # pyrefly: ignore[unnecessary-type-conversion]
-    return [str(c) for c in img.channel_names]
+    return _image_info.channel_names(img)
 
 
 def get_squeezed_dim_order(
@@ -145,11 +143,7 @@ def get_squeezed_dim_order(
         A string containing the squeezed dimensions.
 
     """
-    if isinstance(skip_dims, str):
-        skip_dims = (skip_dims,)
-    return ''.join(
-        {k: v for k, v in img.dims.items() if v > 1 and k not in skip_dims}
-    )
+    return _image_info.squeezed_dim_order(img, skip_dims)
 
 
 def create_id_string(img: nImage | BioImage, identifier: str) -> str:
@@ -174,17 +168,7 @@ def create_id_string(img: nImage | BioImage, identifier: str) -> str:
     'test__0__Scene:0'
 
     """
-    scene_idx = img.current_scene_index
-    # Use ome_metadata.name because this gets saved with OmeTiffWriter
-    try:
-        if img.ome_metadata.images[scene_idx].name is None:
-            scene = img.current_scene
-        else:
-            scene = img.ome_metadata.images[scene_idx].name
-    except NotImplementedError:
-        scene = img.current_scene  # not useful with OmeTiffReader, atm
-    id_string = f'{identifier}__{scene_idx}__{scene}'
-    return id_string
+    return _image_info.id_string(img, identifier)
 
 
 def check_for_missing_files(

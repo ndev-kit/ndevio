@@ -12,6 +12,7 @@ import numpy as np
 from bioio import BioImage
 
 from .bioio_plugins._manager import raise_unsupported_with_suggestions
+from .utils import _image_info
 from .utils._channel_display import display_from_ome, display_from_omero
 from .utils._colormap_utils import RGB
 from .utils._layer_metadata import LayerMetadata, build_layer_metadata
@@ -574,6 +575,62 @@ class nImage(BioImage):
             self.current_scene_index,
             self.dims.C,
         )
+
+    def get_channel_names(self) -> list[str]:
+        """
+        Get the channel names as plain strings.
+
+        Returns
+        -------
+        list of str
+            The channel names, or ``['red', 'green', 'blue']`` if the image
+            has a Samples (``S``) dimension.
+
+        """
+        return _image_info.channel_names(self)
+
+    def get_squeezed_dim_order(
+        self,
+        skip_dims: tuple[str, ...] | list[str] | str = ('C', 'S'),
+    ) -> str:
+        """
+        Get the dimensions that are longer than 1, in order.
+
+        Parameters
+        ----------
+        skip_dims : tuple of str or list of str or str
+            Dimensions to leave out. Defaults to ``('C', 'S')``.
+
+        Returns
+        -------
+        str
+            The remaining dimensions, such as ``'ZYX'``.
+
+        """
+        return _image_info.squeezed_dim_order(self, skip_dims)
+
+    def create_id_string(self, identifier: str) -> str:
+        """
+        Create an ID string for the current scene.
+
+        Parameters
+        ----------
+        identifier : str
+            The start of the ID, usually the file's stem.
+
+        Returns
+        -------
+        str
+            ``'{identifier}__{scene_idx}__{scene_name}'``, with the scene's
+            name from the OME metadata if it has one.
+
+        Examples
+        --------
+        >>> img.create_id_string('test')
+        'test__0__Image:0'
+
+        """
+        return _image_info.id_string(self, identifier)
 
     def get_layer_data_tuples(
         self,
