@@ -45,6 +45,7 @@ dependencies = [
     "yaozarrs>=0.5",  # converts OME-Zarr 0.6 metadata, which bioio-ome-zarr can't read
     "napari-plugin-manager>=0.1.7",  # Renamed to PYPI from PIP for tool selection https://github.com/napari/napari-plugin-manager/pull/176
     "pooch>=1.8",  # for downloading sample data from remote URLs
+    "xsdata<27",  # ome-types 0.7.0 can't be imported with 27.1, see imaging-formats/ome-types#322
 ]
 
 [project.optional-dependencies]
